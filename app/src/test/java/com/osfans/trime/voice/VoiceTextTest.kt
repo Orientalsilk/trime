@@ -33,6 +33,18 @@ class VoiceTextTest :
             VoiceText.commitHeld("你好吗", "我很好") { if (it == "你好吗") "你好吗？" else "乱码" } shouldBe "你好吗？"
         }
 
+        "preferFinal keeps a longer partial when final decode drops its suffix" {
+            VoiceText.preferFinal("开放时间早上九点至下午五", "开放时间早上九点至下午五点") shouldBe "开放时间早上九点至下午五点"
+        }
+
+        "preferFinal uses final text when it corrects the partial" {
+            VoiceText.preferFinal("明天开会", "明天开门") shouldBe "明天开会"
+        }
+
+        "preferFinal falls back to the live partial when final text is blank" {
+            VoiceText.preferFinal("", "最后一个字") shouldBe "最后一个字"
+        }
+
         "finishHeld always closes the sentence" {
             VoiceText.finishHeld("我们出去玩") { it } shouldBe "我们出去玩。"
             VoiceText.finishHeld("我们出去玩") { "我们出去玩，" } shouldBe "我们出去玩。"
