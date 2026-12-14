@@ -151,7 +151,7 @@ object SherpaVoice {
         if (text.isBlank()) return text
         return runCatching {
             val p = getPunctuation(dir)
-            p?.addPunctuation(text)?.trim()?.ifBlank { null } ?: text
+            p?.addPunctuation(text)?.trim()?.ifBlank { null }?.let { VoiceText.preserveContent(text, it) } ?: text
         }.getOrElse {
             Timber.e(it, "punctuation failed")
             text
