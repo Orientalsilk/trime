@@ -113,7 +113,7 @@ object VoiceText {
         val shownContent = shown.filter(::isContent)
         return if (
             finalContent.isNotEmpty() &&
-            shownContent.length > finalContent.length &&
+            shownContent.length == finalContent.length + 1 &&
             shownContent.startsWith(finalContent)
         ) {
             shown
