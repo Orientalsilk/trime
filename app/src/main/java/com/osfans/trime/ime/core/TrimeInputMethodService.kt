@@ -61,6 +61,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import splitties.systemservices.clipboardManager
@@ -651,6 +652,15 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
                 // anchor CandidatesView to bottom-left corner in case InputConnection does not
                 // support monitoring CursorAnchorInfo
                 candidatesView?.updateCursorAnchor(contentSize)
+            }
+        }
+
+        // Warm up the bundled streaming recognizer after the keyboard has appeared. This runs
+        // off the main thread and avoids making the first voice-key press pay the model-load cost.
+        lifecycleScope.launch {
+            delay(1_500L)
+            if (isInputViewShown) {
+                com.osfans.trime.voice.SherpaVoice.warmUp(this@TrimeInputMethodService)
             }
         }
     }
