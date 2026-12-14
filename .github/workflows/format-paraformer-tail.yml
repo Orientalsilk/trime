@@ -5,7 +5,8 @@ on:
     branches:
       - work/paraformer-tail-optimization-2026-12-15
     paths:
-      - "app/src/main/java/com/osfans/trime/voice/SherpaVoice.kt"
+      - "app/src/main/java/com/osfans/trime/voice/**"
+      - "app/src/test/java/com/osfans/trime/voice/**"
       - ".github/workflows/format-paraformer-tail.yml"
 
 permissions:
@@ -27,15 +28,17 @@ jobs:
           java-version: 25
           cache: gradle
 
-      - name: Format Kotlin and commit only the voice file
+      - name: Format Kotlin and commit only the voice files
         run: |
           ./gradlew spotlessApply
           git checkout -- app/src/main/java/com/osfans/trime/data/clip/FavoriteHelper.kt
           git checkout -- app/src/main/java/com/osfans/trime/ime/clipboard/ClipboardItem.kt
-          if ! git diff --quiet -- app/src/main/java/com/osfans/trime/voice/SherpaVoice.kt; then
+          git add app/src/main/java/com/osfans/trime/voice/SherpaVoice.kt
+          git add app/src/main/java/com/osfans/trime/voice/VoiceText.kt
+          git add app/src/test/java/com/osfans/trime/voice/VoiceTextTest.kt
+          if ! git diff --cached --quiet; then
             git config user.name "github-actions"
             git config user.email "actions@github.com"
-            git add app/src/main/java/com/osfans/trime/voice/SherpaVoice.kt
             git commit -m "style: format Paraformer tail fix"
             git push origin HEAD:work/paraformer-tail-optimization-2026-12-15
           fi
