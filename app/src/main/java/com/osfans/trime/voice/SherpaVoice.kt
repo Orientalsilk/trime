@@ -58,6 +58,7 @@ object SherpaVoice {
     private const val AUTO_STOP_AFTER_SPEECH_SILENCE_MS = 2_500L
     private const val AUTO_STOP_NO_SPEECH_MS = 12_000L
     private const val MAX_SECONDS = 300
+
     // Drain already-captured microphone frames after a manual stop before flushing the decoder.
     private const val MAX_TAIL_DRAIN_READS = 20
     private const val IDLE_RELEASE_MS = 10 * 60_000L
