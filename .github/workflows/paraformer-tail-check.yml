@@ -6,6 +6,7 @@ on:
       - work/paraformer-tail-optimization-2026-12-15
     paths:
       - "app/src/main/java/com/osfans/trime/voice/**"
+      - "app/src/main/java/com/osfans/trime/ime/core/TrimeInputMethodService.kt"
       - "app/src/test/java/com/osfans/trime/voice/**"
       - ".github/workflows/paraformer-tail-check.yml"
 
