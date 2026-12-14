@@ -6,6 +6,7 @@ on:
       - work/paraformer-tail-optimization-2026-12-15
     paths:
       - "app/src/main/java/com/osfans/trime/voice/**"
+      - "app/src/main/java/com/osfans/trime/ime/core/TrimeInputMethodService.kt"
       - "app/src/test/java/com/osfans/trime/voice/**"
       - ".github/workflows/format-paraformer-tail.yml"
 
@@ -34,6 +35,7 @@ jobs:
           git checkout -- app/src/main/java/com/osfans/trime/data/clip/FavoriteHelper.kt
           git checkout -- app/src/main/java/com/osfans/trime/ime/clipboard/ClipboardItem.kt
           git add app/src/main/java/com/osfans/trime/voice/SherpaVoice.kt
+          git add app/src/main/java/com/osfans/trime/ime/core/TrimeInputMethodService.kt
           git add app/src/main/java/com/osfans/trime/voice/VoiceText.kt
           git add app/src/test/java/com/osfans/trime/voice/VoiceTextTest.kt
           if ! git diff --cached --quiet; then
