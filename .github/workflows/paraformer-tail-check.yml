@@ -1,0 +1,39 @@
+name: Paraformer Tail Fix Checks
+
+on:
+  push:
+    branches:
+      - work/paraformer-tail-optimization-2026-12-15
+    paths:
+      - "app/src/main/java/com/osfans/trime/voice/**"
+      - ".github/workflows/paraformer-tail-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout source and submodules
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Check Kotlin formatting
+        run: make style-lint
+
+      - name: Run unit tests and Android lint
+        run: make check
