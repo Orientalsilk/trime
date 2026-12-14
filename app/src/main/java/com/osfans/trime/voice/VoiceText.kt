@@ -20,6 +20,20 @@ object VoiceText {
 
     private fun contentCount(s: String) = s.count(::isContent)
 
+    private fun contentText(s: String) = s.filter(::isContent)
+
+    /**
+     * Punctuation must not change recognized words or characters. If it does, keep the raw ASR
+     * text instead of allowing punctuation inference to silently drop or rewrite content.
+     */
+    fun preserveContent(
+        original: String,
+        punctuated: String,
+    ): String {
+        if (original.isBlank()) return punctuated
+        return if (contentText(original) == contentText(punctuated)) punctuated else original
+    }
+
     /**
      * Split [punctuated] (the model's output for head + tail) after the head's last letter or digit,
      * keeping the punctuation that directly follows it with the head. Returns null when the output
