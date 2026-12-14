@@ -9,7 +9,7 @@ import sherpa_onnx
 
 SR = 16000
 REFERENCE = "开放时间早上9点至下午5点"
-RECORDED_TAIL_MS = (0, 100, 200, 400)
+PRE_FLUSH_SILENCE_MS = (0, 100, 200, 400)
 FLUSH_MS = (300, 500, 700, 900, 1200)
 
 def normalize(value: str) -> str:
@@ -40,7 +40,7 @@ def make_recognizer(model_dir: Path):
         provider="cpu",
     )
 
-def decode_case(model_dir: Path, audio: np.ndarray, recorded_tail_ms: int, flush_ms: int):
+def decode_case(model_dir: Path, audio: np.ndarray, pre_flush_silence_ms: int, flush_ms: int):
     rec = make_recognizer(model_dir)
     stream = rec.create_stream()
     chunk = SR // 10  # current app reads 100 ms at a time
@@ -58,10 +58,10 @@ def decode_case(model_dir: Path, audio: np.ndarray, recorded_tail_ms: int, flush
     for start in range(0, len(audio), chunk):
         feed(audio[start:start + chunk])
 
-    # Captured microphone tail already in AudioRecord's queue when the user releases the key.
-    tail = np.zeros(SR * recorded_tail_ms // 1000, dtype=np.float32)
-    for start in range(0, len(tail), chunk):
-        feed(tail[start:start + chunk])
+    # This is synthetic silence only, not captured speech from AudioRecord's queue.
+    pre_flush_silence = np.zeros(SR * pre_flush_silence_ms // 1000, dtype=np.float32)
+    for start in range(0, len(pre_flush_silence), chunk):
+        feed(pre_flush_silence[start:start + chunk])
 
     # Match SherpaVoice.kt: one synthetic silence block, then input_finished().
     flush = np.zeros(SR * flush_ms // 1000, dtype=np.float32)
@@ -93,26 +93,26 @@ def main():
         raise ValueError(f"Expected {SR} Hz, got {sr}")
     audio = audio.mean(axis=1)
     rows = []
-    for actual_tail in RECORDED_TAIL_MS:
+    for pre_flush_silence_ms in PRE_FLUSH_SILENCE_MS:
         for flush_ms in FLUSH_MS:
-            last_shown, final_text, preserved_text, cer, last_ok, flush_seconds = decode_case(args.model_dir, audio, actual_tail, flush_ms)
-            rows.append((actual_tail, flush_ms, cer, last_ok, flush_seconds, last_shown, final_text, preserved_text))
+            last_shown, final_text, preserved_text, cer, last_ok, flush_seconds = decode_case(args.model_dir, audio, pre_flush_silence_ms, flush_ms)
+            rows.append((pre_flush_silence_ms, flush_ms, cer, last_ok, flush_seconds, last_shown, final_text, preserved_text))
 
     lines = [
         "# Current Paraformer final-character flush test", "",
         "- Runtime: sherpa-onnx 1.13.8, Linux x86_64 CPU (not an Android phone test).",
         "- Uses the same Paraformer INT8 model files and 100 ms audio chunks as Trime.",
         "- Copies the current recognizer endpoint thresholds and finalization order.",
-        "- Recorded tail simulates audio already captured by the microphone when the user releases the key.",
+        "- Pre-flush silence is synthetic zero audio only; it does NOT simulate queued speech samples in Android AudioRecord.",
         "- Flush duration varies the synthetic silence that Trime feeds immediately before inputFinished().",
         "- Single reference utterance: useful for checking this exact finalization edge case, not a general accuracy claim.",
         "",
-        "| Captured mic tail | Synthetic flush | CER after preserving longer partial | Last character | Flush processing time | Last partial before flush | Final decoder result | Text kept by prefix rule |",
+        "| Extra pre-flush silence | Synthetic final flush | CER after preserving longer partial | Last character | Flush processing time | Last partial before flush | Final decoder result | Text kept by prefix rule |",
         "|---:|---:|---:|:---:|---:|---|---|---|",
     ]
     for tail, flush, cer, ok, spent, partial, final, kept in rows:
         lines.append(f"| {tail} ms | {flush} ms | {cer:.3f} | {'OK' if ok else 'MISSING'} | {spent*1000:.1f} ms | {partial} | {final} | {kept} |")
-    lines += ["", "## Current app setting", "", "The current app injects 500 ms of synthetic silence. A replacement value should only be selected after checking whether the 500 ms rows consistently retain the final character and whether a longer flush improves it."]
+    lines += ["", "## Current app setting", "", "The app injects 500 ms of synthetic silence before inputFinished(). This test only checks whether adding more synthetic silence helps the same prerecorded clip; it does not reproduce microphone queue behavior. The separate Android code change drains pending AudioRecord samples at stop time."]
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text("\n".join(lines), encoding="utf-8")
     print("\n".join(lines))
