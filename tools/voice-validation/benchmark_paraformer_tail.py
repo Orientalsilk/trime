@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Reproduce the current Trime Paraformer stop/flush path on one reference utterance."""
+from __future__ import annotations
+import argparse, re, time
+from pathlib import Path
+import numpy as np
+import soundfile as sf
+import sherpa_onnx
+
+SR = 16000
+REFERENCE = "开放时间早上9点至下午5点"
+RECORDED_TAIL_MS = (0, 100, 200, 400)
+FLUSH_MS = (300, 500, 700, 900, 1200)
+
+def normalize(value: str) -> str:
+    digit_map = str.maketrans({"零":"0","〇":"0","一":"1","二":"2","两":"2","三":"3","四":"4","五":"5","六":"6","七":"7","八":"8","九":"9"})
+    return re.sub(r"[^\w]", "", value.translate(digit_map), flags=re.UNICODE).replace("_", "")
+
+def edit_distance(a: str, b: str) -> int:
+    previous = list(range(len(b) + 1))
+    for i, left in enumerate(a, 1):
+        current = [i]
+        for j, right in enumerate(b, 1):
+            current.append(min(current[-1] + 1, previous[j] + 1, previous[j - 1] + (left != right)))
+        previous = current
+    return previous[-1]
+
+def make_recognizer(model_dir: Path):
+    return sherpa_onnx.OnlineRecognizer.from_paraformer(
+        tokens=str(model_dir / "tokens.txt"),
+        encoder=str(model_dir / "encoder.int8.onnx"),
+        decoder=str(model_dir / "decoder.int8.onnx"),
+        num_threads=4,
+        sample_rate=SR,
+        feature_dim=80,
+        enable_endpoint_detection=True,
+        rule1_min_trailing_silence=1.8,
+        rule2_min_trailing_silence=0.7,
+        rule3_min_utterance_length=20.0,
+        provider="cpu",
+    )
+
+def decode_case(model_dir: Path, audio: np.ndarray, recorded_tail_ms: int, flush_ms: int):
+    rec = make_recognizer(model_dir)
+    stream = rec.create_stream()
+    chunk = SR // 10  # current app reads 100 ms at a time
+    for start in range(0, len(audio), chunk):
+        stream.accept_waveform(SR, audio[start:start + chunk])
+        while rec.is_ready(stream):
+            rec.decode_stream(stream)
+
+    # Captured microphone tail already in AudioRecord's queue when the user releases the key.
+    tail = np.zeros(SR * recorded_tail_ms // 1000, dtype=np.float32)
+    for start in range(0, len(tail), chunk):
+        stream.accept_waveform(SR, tail[start:start + chunk])
+        while rec.is_ready(stream):
+            rec.decode_stream(stream)
+
+    # Match SherpaVoice.kt: one synthetic silence block, then input_finished().
+    flush = np.zeros(SR * flush_ms // 1000, dtype=np.float32)
+    started = time.perf_counter()
+    stream.accept_waveform(SR, flush)
+    stream.input_finished()
+    while rec.is_ready(stream):
+        rec.decode_stream(stream)
+    flush_seconds = time.perf_counter() - started
+    text = rec.get_result(stream).strip()
+    ref, hyp = normalize(REFERENCE), normalize(text)
+    cer = edit_distance(ref, hyp) / max(1, len(ref))
+    return text, cer, bool(hyp and hyp.endswith(ref[-1])), flush_seconds
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model-dir", type=Path, required=True)
+    parser.add_argument("--wav", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+
+    audio, sr = sf.read(str(args.wav), dtype="float32", always_2d=True)
+    if sr != SR:
+        raise ValueError(f"Expected {SR} Hz, got {sr}")
+    audio = audio.mean(axis=1)
+    rows = []
+    for actual_tail in RECORDED_TAIL_MS:
+        for flush_ms in FLUSH_MS:
+            text, cer, last_ok, flush_seconds = decode_case(args.model_dir, audio, actual_tail, flush_ms)
+            rows.append((actual_tail, flush_ms, cer, last_ok, flush_seconds, text))
+
+    lines = [
+        "# Current Paraformer final-character flush test", "",
+        "- Runtime: sherpa-onnx 1.13.8, Linux x86_64 CPU (not an Android phone test).",
+        "- Uses the same Paraformer INT8 model files and 100 ms audio chunks as Trime.",
+        "- Copies the current recognizer endpoint thresholds and finalization order.",
+        "- Recorded tail simulates audio already captured by the microphone when the user releases the key.",
+        "- Flush duration varies the synthetic silence that Trime feeds immediately before inputFinished().",
+        "- Single reference utterance: useful for checking this exact finalization edge case, not a general accuracy claim.",
+        "",
+        "| Captured mic tail | Synthetic flush | CER | Last character | Flush processing time | Transcript |",
+        "|---:|---:|---:|:---:|---:|---|",
+    ]
+    for tail, flush, cer, ok, spent, text in rows:
+        lines.append(f"| {tail} ms | {flush} ms | {cer:.3f} | {'OK' if ok else 'MISSING'} | {spent*1000:.1f} ms | {text} |")
+    lines += ["", "## Current app setting", "", "The current app injects 500 ms of synthetic silence. A replacement value should only be selected after checking whether the 500 ms rows consistently retain the final character and whether a longer flush improves it."]
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text("\n".join(lines), encoding="utf-8")
+    print("\n".join(lines))
+
+if __name__ == "__main__":
+    main()
