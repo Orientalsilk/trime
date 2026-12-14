@@ -40,5 +40,6 @@ jobs:
             git config user.name "github-actions"
             git config user.email "actions@github.com"
             git commit -m "style: format Paraformer tail fix"
+            git pull --rebase origin work/paraformer-tail-optimization-2026-12-15
             git push origin HEAD:work/paraformer-tail-optimization-2026-12-15
           fi
