@@ -631,7 +631,7 @@ object SherpaVoice {
             while (rec.isReady(stream)) {
                 rec.decode(stream)
             }
-            val finalText = rec.getResult(stream).text.trim().ifBlank { lastShown.trim() }
+            val finalText = VoiceText.preferFinal(rec.getResult(stream).text.trim(), lastShown.trim())
             if (finalText.isNotBlank() && finalText != held) {
                 val older = VoiceText.commitHeld(held, finalText, punct)
                 if (older.isNotBlank()) {
