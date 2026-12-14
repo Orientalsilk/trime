@@ -82,6 +82,32 @@ object VoiceText {
         return if (lastIsPunct(head)) head else "$head，"
     }
 
+    /**
+     * Prefer the final decoder result unless it is a strict prefix of the longer live preview.
+     * Some streaming decoders can revise away a trailing character during inputFinished().
+     */
+    fun preferFinal(
+        finalText: String,
+        lastShown: String,
+    ): String {
+        val final = finalText.trim()
+        val shown = lastShown.trim()
+        if (final.isEmpty()) return shown
+        if (shown.isEmpty()) return final
+
+        val finalContent = final.filter(::isContent)
+        val shownContent = shown.filter(::isContent)
+        return if (
+            finalContent.isNotEmpty() &&
+            shownContent.length > finalContent.length &&
+            shownContent.startsWith(finalContent)
+        ) {
+            shown
+        } else {
+            final
+        }
+    }
+
     /** The last segment of a session always ends the sentence. */
     fun finishHeld(
         held: String,
