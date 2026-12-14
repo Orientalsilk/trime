@@ -44,17 +44,24 @@ def decode_case(model_dir: Path, audio: np.ndarray, recorded_tail_ms: int, flush
     rec = make_recognizer(model_dir)
     stream = rec.create_stream()
     chunk = SR // 10  # current app reads 100 ms at a time
-    for start in range(0, len(audio), chunk):
-        stream.accept_waveform(SR, audio[start:start + chunk])
+    last_shown = ""
+
+    def feed(samples: np.ndarray):
+        nonlocal last_shown
+        stream.accept_waveform(SR, samples)
         while rec.is_ready(stream):
             rec.decode_stream(stream)
+        partial = rec.get_result(stream).strip()
+        if partial:
+            last_shown = partial
+
+    for start in range(0, len(audio), chunk):
+        feed(audio[start:start + chunk])
 
     # Captured microphone tail already in AudioRecord's queue when the user releases the key.
     tail = np.zeros(SR * recorded_tail_ms // 1000, dtype=np.float32)
     for start in range(0, len(tail), chunk):
-        stream.accept_waveform(SR, tail[start:start + chunk])
-        while rec.is_ready(stream):
-            rec.decode_stream(stream)
+        feed(tail[start:start + chunk])
 
     # Match SherpaVoice.kt: one synthetic silence block, then input_finished().
     flush = np.zeros(SR * flush_ms // 1000, dtype=np.float32)
@@ -64,10 +71,15 @@ def decode_case(model_dir: Path, audio: np.ndarray, recorded_tail_ms: int, flush
     while rec.is_ready(stream):
         rec.decode_stream(stream)
     flush_seconds = time.perf_counter() - started
-    text = rec.get_result(stream).strip()
-    ref, hyp = normalize(REFERENCE), normalize(text)
+    final_text = rec.get_result(stream).strip()
+    ref = normalize(REFERENCE)
+    final_norm = normalize(final_text)
+    shown_norm = normalize(last_shown)
+    # Check whether the app could preserve a longer partial that the final result drops.
+    preserved_text = last_shown if shown_norm.startswith(final_norm) and len(shown_norm) > len(final_norm) else final_text
+    hyp = normalize(preserved_text)
     cer = edit_distance(ref, hyp) / max(1, len(ref))
-    return text, cer, bool(hyp and hyp.endswith(ref[-1])), flush_seconds
+    return last_shown, final_text, preserved_text, cer, bool(hyp and hyp.endswith(ref[-1])), flush_seconds
 
 def main():
     parser = argparse.ArgumentParser()
@@ -83,8 +95,8 @@ def main():
     rows = []
     for actual_tail in RECORDED_TAIL_MS:
         for flush_ms in FLUSH_MS:
-            text, cer, last_ok, flush_seconds = decode_case(args.model_dir, audio, actual_tail, flush_ms)
-            rows.append((actual_tail, flush_ms, cer, last_ok, flush_seconds, text))
+            last_shown, final_text, preserved_text, cer, last_ok, flush_seconds = decode_case(args.model_dir, audio, actual_tail, flush_ms)
+            rows.append((actual_tail, flush_ms, cer, last_ok, flush_seconds, last_shown, final_text, preserved_text))
 
     lines = [
         "# Current Paraformer final-character flush test", "",
@@ -95,11 +107,11 @@ def main():
         "- Flush duration varies the synthetic silence that Trime feeds immediately before inputFinished().",
         "- Single reference utterance: useful for checking this exact finalization edge case, not a general accuracy claim.",
         "",
-        "| Captured mic tail | Synthetic flush | CER | Last character | Flush processing time | Transcript |",
-        "|---:|---:|---:|:---:|---:|---|",
+        "| Captured mic tail | Synthetic flush | CER after preserving longer partial | Last character | Flush processing time | Last partial before flush | Final decoder result | Text kept by prefix rule |",
+        "|---:|---:|---:|:---:|---:|---|---|---|",
     ]
-    for tail, flush, cer, ok, spent, text in rows:
-        lines.append(f"| {tail} ms | {flush} ms | {cer:.3f} | {'OK' if ok else 'MISSING'} | {spent*1000:.1f} ms | {text} |")
+    for tail, flush, cer, ok, spent, partial, final, kept in rows:
+        lines.append(f"| {tail} ms | {flush} ms | {cer:.3f} | {'OK' if ok else 'MISSING'} | {spent*1000:.1f} ms | {partial} | {final} | {kept} |")
     lines += ["", "## Current app setting", "", "The current app injects 500 ms of synthetic silence. A replacement value should only be selected after checking whether the 500 ms rows consistently retain the final character and whether a longer flush improves it."]
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text("\n".join(lines), encoding="utf-8")
