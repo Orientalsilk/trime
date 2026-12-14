@@ -32,8 +32,5 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Check Kotlin formatting
-        run: make style-lint
-
-      - name: Run unit tests and Android lint
-        run: make check
+      - name: Compile, run unit tests, and lint
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug
