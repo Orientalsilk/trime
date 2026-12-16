@@ -1,11 +1,6 @@
 name: Build Release APK (arm64)
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - "test/upstream-develop-merge-2026-12-16"
-    paths:
-      - ".github/workflows/build-release.yml"
 
 permissions:
   contents: write
