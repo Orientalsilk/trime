@@ -76,7 +76,7 @@ object FavoriteHelper : CoroutineScope by CoroutineScope(SupervisorJob() + Dispa
                     dao.find(text)?.let {
                         lastEntity = it.copy(timestamp = timestamp, sortOrder = timestamp)
                         dao.updateTimestamp(it.id, timestamp)
-                            dao.updateSortOrder(it.id, timestamp)
+                        dao.updateSortOrder(it.id, timestamp)
                         return@withLock
                     }
                     val entity = FavoriteEntity(text = text)
