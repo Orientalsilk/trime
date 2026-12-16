@@ -6,7 +6,9 @@
 package com.osfans.trime.ime.clipboard
 
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -27,7 +29,10 @@ import splitties.views.dsl.recyclerview.recyclerView
 import splitties.views.setPaddingDp
 
 class ClipboardPageUi(override val ctx: Context) : Ui {
-    private val categoryRow = horizontalLayout()
+    private val categoryRow =
+        horizontalLayout {
+            setPaddingDp(8, 4, 8, 2)
+        }
 
     private val categoryBar =
         view(::HorizontalScrollView) {
@@ -38,8 +43,8 @@ class ClipboardPageUi(override val ctx: Context) : Ui {
 
     val recyclerView =
         recyclerView {
-            addItemDecoration(SpacesItemDecoration(dp(4)))
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            addItemDecoration(SpacesItemDecoration(dp(3)))
+            setPadding(dp(6), dp(4), dp(6), dp(6))
             clipToPadding = false
         }
 
@@ -73,14 +78,38 @@ class ClipboardPageUi(override val ctx: Context) : Ui {
             val chip =
                 ctx.textView {
                     text = label
-                    textSize = 12f
+                    textSize = 12.5f
                     setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
-                    setTextColor(if (isSelected) highlightColor else textColor)
-                    alpha = if (isSelected) 1f else 0.7f
-                    setPaddingDp(10, 6, 10, 6)
+                    setTextColor(textColor)
+                    alpha = if (isSelected) 1f else 0.6f
+                    setPaddingDp(12, 5, 12, 5)
+                    background =
+                        if (isSelected) {
+                            GradientDrawable().apply {
+                                cornerRadius = ctx.dp(14f)
+                                setColor(
+                                    Color.argb(
+                                        48,
+                                        Color.red(highlightColor),
+                                        Color.green(highlightColor),
+                                        Color.blue(highlightColor),
+                                    ),
+                                )
+                                setStroke(ctx.dp(1), highlightColor)
+                            }
+                        } else {
+                            null
+                        }
                     setOnClickListener { onSelect(key) }
                 }
-            categoryRow.apply { add(chip, lParams(wrapContent, wrapContent)) }
+            categoryRow.apply {
+                add(
+                    chip,
+                    lParams(wrapContent, wrapContent) {
+                        marginEnd = ctx.dp(6)
+                    },
+                )
+            }
         }
     }
 

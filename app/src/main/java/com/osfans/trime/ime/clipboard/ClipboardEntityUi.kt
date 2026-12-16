@@ -46,7 +46,8 @@ class ClipboardEntityUi(
             maxLines = 1
             textSize = 11f
             typeface = theme.fonts.key
-            setPaddingDp(8, 4, 4, 0)
+            alpha = 0.72f
+            setPaddingDp(12, 8, 6, 0)
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(scope.colors.keySymbolColor)
             visibility = View.GONE
@@ -55,10 +56,11 @@ class ClipboardEntityUi(
     val textView =
         textView {
             minLines = 1
-            maxLines = 4
-            textSize = theme.style.keyTextSize
+            maxLines = 3
+            textSize = 13.5f
             typeface = theme.fonts.key
-            setPaddingDp(8, 4, 4, 4)
+            setLineSpacing(dp(2f), 1.0f)
+            setPaddingDp(12, 8, 6, 8)
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(scope.colors.keyTextColor)
         }
@@ -72,11 +74,11 @@ class ClipboardEntityUi(
     val dragHandle =
         textView {
             text = "⋮⋮"
-            textSize = 15f
+            textSize = 14f
             gravity = Gravity.CENTER
             setTextColor(scope.colors.keySymbolColor)
-            alpha = 0.45f
-            setPaddingDp(4, 0, 4, 0)
+            alpha = 0.38f
+            setPaddingDp(4, 0, 6, 0)
         }
 
     val pin =
@@ -84,7 +86,7 @@ class ClipboardEntityUi(
             imageDrawable =
                 drawable(R.drawable.ic_baseline_push_pin_24)!!.apply {
                     setTint(scope.colors.keySymbolColor)
-                    setAlpha(0.3f)
+                    setAlpha(0.45f)
                 }
         }
 
@@ -93,10 +95,10 @@ class ClipboardEntityUi(
     // height, so one-line entries would sit at the top of the row.
     val layout =
         constraintLayout {
-            minHeight = dp(30)
+            minHeight = dp(40)
             add(
                 dragHandle,
-                lParams(dp(26), matchParent) {
+                lParams(dp(28), matchParent) {
                     endOfParent()
                     topOfParent()
                     bottomOfParent()
@@ -113,22 +115,23 @@ class ClipboardEntityUi(
             add(
                 pin,
                 lParams(dp(12), dp(12)) {
-                    bottomOfParent(dp(2))
+                    topOfParent(dp(6))
                     before(dragHandle, dp(2))
                 },
             )
         }
 
+    private fun cardDrawable() = scope.decorDrawable(
+        "key_back_color",
+        "key_border_color",
+        dp(theme.style.keyBorder).coerceAtMost(dp(1)),
+        dp(theme.style.roundCorner).coerceAtLeast(dp(8f)),
+    )
+
     override val root =
         GestureFrame(ctx).apply {
             isClickable = true
-            background =
-                scope.decorDrawable(
-                    "key_back_color",
-                    "key_border_color",
-                    dp(theme.style.keyBorder),
-                    dp(theme.style.roundCorner),
-                )
+            background = cardDrawable()
             add(layout, lParams(matchParent, wrapContent))
             layoutParams = lParams(matchParent, wrapContent)
         }
@@ -146,8 +149,10 @@ class ClipboardEntityUi(
                 if (category.isNotEmpty()) append("[$category] ")
                 if (note.isNotEmpty()) append(note)
             }.trim()
+        val hasMeta = meta.isNotEmpty()
         metaTextView.text = meta
-        metaTextView.visibility = if (meta.isNotEmpty()) View.VISIBLE else View.GONE
+        metaTextView.visibility = if (hasMeta) View.VISIBLE else View.GONE
+        textView.setPaddingDp(12, if (hasMeta) 2 else 8, 6, 8)
     }
 
     /** Restyles the row after a scheme switch. */
@@ -156,12 +161,6 @@ class ClipboardEntityUi(
         textView.setTextColor(scope.colors.keyTextColor)
         dragHandle.setTextColor(scope.colors.keySymbolColor)
         pin.drawable?.setTint(scope.colors.keySymbolColor)
-        root.background =
-            scope.decorDrawable(
-                "key_back_color",
-                "key_border_color",
-                ctx.dp(theme.style.keyBorder),
-                ctx.dp(theme.style.roundCorner),
-            )
+        root.background = cardDrawable()
     }
 }

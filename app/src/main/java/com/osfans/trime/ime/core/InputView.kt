@@ -275,14 +275,6 @@ class InputView(
                         centerHorizontally()
                     },
                 )
-                // Drawn over the bar while the space bar is held, because the finger hides the key itself.
-                add(
-                    voiceOverlay,
-                    lParams(matchParent, dp(inputBar.themedHeight)) {
-                        topOfParent()
-                        centerHorizontally()
-                    },
-                )
                 add(
                     floatingKeyboard.preeditHost,
                     lParams(matchParent, wrapContent) {
@@ -297,6 +289,14 @@ class InputView(
                         endOfParent()
                         below(floatingKeyboard.preeditHost)
                         above(bottomPaddingSpace)
+                    },
+                )
+                // Drawn over the bar while the space bar is held, because the finger hides the key itself.
+                add(
+                    voiceOverlay,
+                    lParams(matchParent, dp(inputBar.themedHeight)) {
+                        below(floatingKeyboard.preeditHost)
+                        centerHorizontally()
                     },
                 )
                 add(
