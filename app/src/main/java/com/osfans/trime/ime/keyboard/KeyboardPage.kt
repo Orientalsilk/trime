@@ -337,14 +337,16 @@ class KeyboardPage(di: DI) :
                     val ascii = activeKeyboard?.asciiKeyboard
                     when {
                         !ascii.isNullOrEmpty() && ascii != ".ascii" -> resolveBaseKeyboard(ascii)
-                        lastLockKeyboardId.isNotEmpty() && presetKeyboardIds.contains(lastLockKeyboardId) -> lastLockKeyboardId
+                        lastLockKeyboardId.isNotEmpty() && presetKeyboardIds.contains(lastLockKeyboardId) ->
+                            lastLockKeyboardId
                         else -> smartMatchKeyboard()
                     }
                 }
 
                 else -> {
                     id.ifEmpty {
-                        val candidate = if (activeKeyboard?.isLock == true) currentKeyboardBaseId else lastLockKeyboardId
+                        val candidate =
+                            if (activeKeyboard?.isLock == true) currentKeyboardBaseId else lastLockKeyboardId
                         if (candidate == "default" || candidate.isEmpty()) smartMatchKeyboard() else candidate
                     }
                 }

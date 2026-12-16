@@ -82,7 +82,6 @@ class ClipboardPageUi(override val ctx: Context) : Ui {
                 }
             categoryRow.apply { add(chip, lParams(wrapContent, wrapContent)) }
         }
-
     }
 
     fun attachDragHelper(adapter: ClipboardAdapter): ItemTouchHelper {

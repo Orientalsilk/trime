@@ -22,24 +22,22 @@ data class ClipboardItem(
     val sortOrder: Long = 0L,
 )
 
-fun ClipboardEntity.toClipboardItem() =
-    ClipboardItem(
-        id = id,
-        text = text,
-        pinned = pinned,
-        mask = sensitive,
-        category = category,
-        note = note,
-        sortOrder = sortOrder,
-    )
+fun ClipboardEntity.toClipboardItem() = ClipboardItem(
+    id = id,
+    text = text,
+    pinned = pinned,
+    mask = sensitive,
+    category = category,
+    note = note,
+    sortOrder = sortOrder,
+)
 
-fun FavoriteEntity.toClipboardItem() =
-    ClipboardItem(
-        id = id,
-        text = text,
-        pinned = false,
-        mask = false,
-        category = category,
-        note = note,
-        sortOrder = sortOrder,
-    )
+fun FavoriteEntity.toClipboardItem() = ClipboardItem(
+    id = id,
+    text = text,
+    pinned = false,
+    mask = false,
+    category = category,
+    note = note,
+    sortOrder = sortOrder,
+)
