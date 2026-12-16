@@ -56,7 +56,7 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools cmake;4.1.2'
+          packages: 'platform-tools cmake;${{ needs.check.outputs.cmake-version }}'
 
       - name: Calculate JNI cache hash
         id: cache-hash
@@ -86,3 +86,7 @@ jobs:
           path: app/build/outputs/apk/debug/
           # keep 30 days
           retention-days: 30
+
+      - name: Stop Gradle daemon
+        if: always()
+        run: ./gradlew --stop

@@ -39,6 +39,8 @@ class ClipboardPageUi(override val ctx: Context) : Ui {
     val recyclerView =
         recyclerView {
             addItemDecoration(SpacesItemDecoration(dp(4)))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            clipToPadding = false
         }
 
     override val root: LinearLayout =
@@ -80,6 +82,7 @@ class ClipboardPageUi(override val ctx: Context) : Ui {
                 }
             categoryRow.apply { add(chip, lParams(wrapContent, wrapContent)) }
         }
+
     }
 
     fun attachDragHelper(adapter: ClipboardAdapter): ItemTouchHelper {
