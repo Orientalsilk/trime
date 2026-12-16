@@ -177,7 +177,7 @@ class ColorTableTest :
                 Then("the candidate border safely falls back to border_color") {
                     table.unresolvedKeys shouldNotContain ColorKey.CANDIDATE_BORDER_COLOR
                     table[ColorKey.CANDIDATE_BORDER_COLOR] shouldBe
-                        ColorTable.Value.Color(0x123456)
+                        ColorTable.Value.Color(0xFF123456.toInt())
                 }
             }
         }
