@@ -180,8 +180,9 @@ object ClipboardHelper :
                 }
                 try {
                     dao.find(entity.text, entity.sensitive)?.let {
-                        updateLastEntity(it.copy(timestamp = entity.timestamp))
+                        updateLastEntity(it.copy(timestamp = entity.timestamp, sortOrder = entity.timestamp))
                         dao.updateTimestamp(it.id, entity.timestamp)
+                        dao.updateSortOrder(it.id, entity.timestamp)
                         return@withLock
                     }
                     val insertedEntity =
