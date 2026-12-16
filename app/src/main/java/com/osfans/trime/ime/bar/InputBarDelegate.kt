@@ -120,7 +120,9 @@ class InputBarDelegate(override val di: DI) :
         if (!smsCodeSuggestion) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) ==
             PackageManager.PERMISSION_GRANTED
-        ) return
+        ) {
+            return
+        }
         val now = System.currentTimeMillis()
         if (now - lastSmsHintAt < 30 * 60_000L) return
         lastSmsHintAt = now
