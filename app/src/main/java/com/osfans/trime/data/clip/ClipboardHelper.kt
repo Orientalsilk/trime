@@ -116,11 +116,7 @@ object ClipboardHelper :
 
     fun categoriesFlow(): Flow<List<String>> = dao.categoriesFlow()
 
-    suspend fun updateMeta(
-        id: Int,
-        category: String,
-        note: String,
-    ) {
+    suspend fun updateMeta(id: Int, category: String, note: String) {
         dao.updateMeta(id, category.trim(), note.trim())
     }
 
@@ -185,10 +181,8 @@ object ClipboardHelper :
                 try {
                     dao.find(entity.text, entity.sensitive)?.let {
                         updateLastEntity(it.copy(timestamp = entity.timestamp, sortOrder = entity.timestamp))
-                        database.withTransaction {
-                            dao.updateTimestamp(it.id, entity.timestamp)
-                            dao.updateSortOrder(it.id, entity.timestamp)
-                        }
+                        dao.updateTimestamp(it.id, entity.timestamp)
+                        dao.updateSortOrder(it.id, entity.timestamp)
                         return@withLock
                     }
                     val insertedEntity =

@@ -10,7 +10,6 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
-import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ClipboardDao {
@@ -50,30 +49,17 @@ interface ClipboardDao {
     @Query("SELECT * FROM ${ClipboardEntity.TABLE_NAME} ORDER BY pinned DESC, sort_order DESC, timestamp DESC")
     fun all(): PagingSource<Int, ClipboardEntity>
 
-    @Query(
-        """
-        SELECT * FROM ${ClipboardEntity.TABLE_NAME}
-        WHERE (:category = '' OR category = :category)
-        ORDER BY pinned DESC, sort_order DESC, timestamp DESC
-        """,
-    )
-    fun allFlow(category: String = ""): Flow<List<ClipboardEntity>>
+    @Query("SELECT * FROM ${ClipboardEntity.TABLE_NAME} WHERE (:category = '' OR category = :category) ORDER BY pinned DESC, sort_order DESC, timestamp DESC")
+    fun allFlow(category: String = ""): kotlinx.coroutines.flow.Flow<List<ClipboardEntity>>
 
     @Query("SELECT DISTINCT category FROM ${ClipboardEntity.TABLE_NAME} WHERE category != '' ORDER BY category ASC")
-    fun categoriesFlow(): Flow<List<String>>
+    fun categoriesFlow(): kotlinx.coroutines.flow.Flow<List<String>>
 
     @Query("UPDATE ${ClipboardEntity.TABLE_NAME} SET category=:category, note=:note WHERE id=:id")
-    suspend fun updateMeta(
-        id: Int,
-        category: String,
-        note: String,
-    )
+    suspend fun updateMeta(id: Int, category: String, note: String)
 
     @Query("UPDATE ${ClipboardEntity.TABLE_NAME} SET sort_order=:sortOrder WHERE id=:id")
-    suspend fun updateSortOrder(
-        id: Int,
-        sortOrder: Long,
-    )
+    suspend fun updateSortOrder(id: Int, sortOrder: Long)
 
     @Query("SELECT * FROM ${ClipboardEntity.TABLE_NAME} WHERE id=:id LIMIT 1")
     suspend fun get(id: Int): ClipboardEntity?

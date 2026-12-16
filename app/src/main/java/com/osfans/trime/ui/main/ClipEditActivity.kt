@@ -9,6 +9,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.LinearLayout
 import com.osfans.trime.data.clip.ClipboardHelper
@@ -39,7 +40,6 @@ class ClipEditActivity : Activity() {
                 clipEditCancel.setOnClickListener { finish() }
                 clipEditOk.setOnClickListener { finishEditing() }
             }
-        val pad = dp(12)
         categoryInput =
             EditText(this).apply {
                 hint = "分类（可选）"
@@ -53,18 +53,18 @@ class ClipEditActivity : Activity() {
         val rootLayout =
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                val metaRow =
+                val meta =
                     LinearLayout(this@ClipEditActivity).apply {
                         orientation = LinearLayout.VERTICAL
+                        val pad = dp(12)
                         setPadding(pad, pad / 2, pad, 0)
                         addView(categoryInput)
                         addView(noteInput)
                     }
-                addView(metaRow)
+                addView(meta)
                 addView(binding.root)
             }
         setContentView(rootLayout)
-        editText.requestFocus()
         inputMethodManager.showSoftInput(editText, 0)
         processIntent(intent)
     }

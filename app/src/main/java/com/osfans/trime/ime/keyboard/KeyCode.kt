@@ -11,10 +11,13 @@ import com.osfans.trime.util.virtualKeyCharacterMap
 import timber.log.Timber
 
 object KeyCode {
-    // Last-resort Android key-name lookup. It is a platform call that throws
-    // when not mocked, so tests stub it out via the injected function.
-    internal val defaultAndroidKeyNameToCode: (String) -> Int = { KeyEvent.keyCodeFromString("KEYCODE_$it") }
-
+    // Last-resort Android key-name lookup. Injectable so JVM tests do not call the Android stub.
+    internal val defaultAndroidKeyNameToCode: (String) -> Int = { name ->
+        // Android framework methods are stubs in local JVM unit tests. Keep
+        // production lookup when available, but let the Rime mapping fallback run
+        // when the framework lookup is unavailable.
+        runCatching { KeyEvent.keyCodeFromString("KEYCODE_$name") }.getOrDefault(0)
+    }
     internal var androidKeyNameToCode: (String) -> Int = defaultAndroidKeyNameToCode
 
     fun isStandardKey(code: Int): Boolean = code in 1 until RimeKeyMapping.SYMBOL_CODE_OFFSET
@@ -30,9 +33,7 @@ object KeyCode {
         val androidCode = androidKeyNameToCode(name)
         if (androidCode > 0) return androidCode
 
-        // Older themes commonly use title-case Android key names (for
-        // example, "Help"), while KeyEvent.keyCodeFromString expects the
-        // canonical upper-case spelling ("KEYCODE_HELP").
+        // Legacy themes commonly use title-case Android names such as "Help".
         val upperName = name.uppercase()
         if (upperName != name) {
             val upperAndroidCode = androidKeyNameToCode(upperName)

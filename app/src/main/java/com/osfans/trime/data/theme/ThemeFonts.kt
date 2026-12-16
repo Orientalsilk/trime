@@ -46,7 +46,7 @@ class ThemeFonts(private val theme: Theme) {
 
     val key: Typeface by lazy { getTypeface(style.keyFont.toList()) }
 
-    /** Use legacy long_text_font for multi-character key labels when configured. */
+    /** Use the legacy long_text_font for multi-character key labels when configured. */
     val longText: Typeface by lazy {
         val names = style.longTextFont.toList()
         if (makeFileStateList(names).isEmpty()) key else getTypeface(names)

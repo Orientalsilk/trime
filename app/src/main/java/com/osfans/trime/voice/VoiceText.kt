@@ -20,6 +20,20 @@ object VoiceText {
 
     private fun contentCount(s: String) = s.count(::isContent)
 
+    private fun contentText(s: String) = s.filter(::isContent)
+
+    /**
+     * Punctuation must not change recognized words or characters. If it does, keep the raw ASR
+     * text instead of allowing punctuation inference to silently drop or rewrite content.
+     */
+    fun preserveContent(
+        original: String,
+        punctuated: String,
+    ): String {
+        if (original.isBlank()) return punctuated
+        return if (contentText(original) == contentText(punctuated)) punctuated else original
+    }
+
     /**
      * Split [punctuated] (the model's output for head + tail) after the head's last letter or digit,
      * keeping the punctuation that directly follows it with the head. Returns null when the output
@@ -80,6 +94,32 @@ object VoiceText {
         val head = split?.first ?: punctuate(held)
         // A pause in the middle of a thought: end with a comma unless the model closed the sentence.
         return if (lastIsPunct(head)) head else "$head，"
+    }
+
+    /**
+     * Prefer the final decoder result unless it is a strict prefix of the longer live preview.
+     * Some streaming decoders can revise away a trailing character during inputFinished().
+     */
+    fun preferFinal(
+        finalText: String,
+        lastShown: String,
+    ): String {
+        val final = finalText.trim()
+        val shown = lastShown.trim()
+        if (final.isEmpty()) return shown
+        if (shown.isEmpty()) return final
+
+        val finalContent = final.filter(::isContent)
+        val shownContent = shown.filter(::isContent)
+        return if (
+            finalContent.isNotEmpty() &&
+            shownContent.length == finalContent.length + 1 &&
+            shownContent.startsWith(finalContent)
+        ) {
+            shown
+        } else {
+            final
+        }
     }
 
     /** The last segment of a session always ends the sentence. */

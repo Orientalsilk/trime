@@ -38,30 +38,17 @@ interface FavoriteDao {
     @Query("SELECT * FROM ${FavoriteEntity.TABLE_NAME} ORDER BY sort_order DESC, timestamp DESC")
     fun all(): PagingSource<Int, FavoriteEntity>
 
-    @Query(
-        """
-        SELECT * FROM ${FavoriteEntity.TABLE_NAME}
-        WHERE (:category = '' OR category = :category)
-        ORDER BY sort_order DESC, timestamp DESC
-        """,
-    )
+    @Query("SELECT * FROM ${FavoriteEntity.TABLE_NAME} WHERE (:category = '' OR category = :category) ORDER BY sort_order DESC, timestamp DESC")
     fun allFlow(category: String = ""): Flow<List<FavoriteEntity>>
 
     @Query("SELECT DISTINCT category FROM ${FavoriteEntity.TABLE_NAME} WHERE category != '' ORDER BY category ASC")
     fun categoriesFlow(): Flow<List<String>>
 
     @Query("UPDATE ${FavoriteEntity.TABLE_NAME} SET category=:category, note=:note WHERE id=:id")
-    suspend fun updateMeta(
-        id: Int,
-        category: String,
-        note: String,
-    )
+    suspend fun updateMeta(id: Int, category: String, note: String)
 
     @Query("UPDATE ${FavoriteEntity.TABLE_NAME} SET sort_order=:sortOrder WHERE id=:id")
-    suspend fun updateSortOrder(
-        id: Int,
-        sortOrder: Long,
-    )
+    suspend fun updateSortOrder(id: Int, sortOrder: Long)
 
     @Query("SELECT * FROM ${FavoriteEntity.TABLE_NAME} WHERE id=:id LIMIT 1")
     suspend fun get(id: Int): FavoriteEntity?

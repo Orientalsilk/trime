@@ -57,14 +57,10 @@ class KeyView(
     private val voiceStateListener: () -> Unit = { postInvalidate() }
     private val voiceTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
 
-    // The voice action may be bound to any gesture of a key (tap, long press, double tap, swipe),
-    // so themes can place it wherever they like, e.g. on a long press of the space bar.
     private val isVoiceKey: Boolean by lazy {
         voiceBehaviors.any { key.getAction(it)?.code == KeyEvent.KEYCODE_VOICE_ASSIST }
     }
     private var voiceIndicatorRegistered = false
-
-    // Voice on a long press is hold-to-talk: it listens until the finger is lifted.
     private val isHoldVoiceKey: Boolean by lazy {
         key.getAction(KeyBehavior.LONG_CLICK)?.code == KeyEvent.KEYCODE_VOICE_ASSIST
     }
@@ -81,7 +77,6 @@ class KeyView(
 
     private val cachedLocation = intArrayOf(0, 0)
     private val cachedBounds = Rect()
-    private var boundsValid = false
 
     private val labelFontMetrics = Paint.FontMetrics()
     private var labelMetricsSize = Float.NaN
@@ -92,15 +87,9 @@ class KeyView(
     private var iconColorFilter: PorterDuffColorFilter? = null
     private var iconColorFilterColor = 0
 
-    val bounds: Rect
-        get() = cachedBounds.also {
-            if (!boundsValid) updateBounds()
-        }
-
     fun updateBounds() {
         val (x, y) = cachedLocation.also { getLocationInWindow(it) }
         cachedBounds.set(x + key.extraWidthLeft, y, x + width - key.extraWidthRight, y + height)
-        boundsValid = true
     }
 
     init {
@@ -265,7 +254,7 @@ class KeyView(
         if (popupKeys.isEmpty()) return
 
         popup.listener.onPopupAction(
-            PopupAction.ShowKeyboardAction(id, popupKeys, bounds),
+            PopupAction.ShowKeyboardAction(id, popupKeys, popupBounds()),
         )
     }
 
@@ -277,8 +266,18 @@ class KeyView(
             } else {
                 String(Character.toChars(previewText.codePointAt(0)))
             }
-            popup.listener.onPopupAction(PopupAction.PreviewAction(id, context, bounds))
+            popup.listener.onPopupAction(PopupAction.PreviewAction(id, context, popupBounds()))
         }
+    }
+
+    /**
+     * Refreshes the bounds instead of reusing the last popup position: moving
+     * the floating card translates an ancestor without laying the keys out
+     * again.
+     */
+    private fun popupBounds(): Rect {
+        updateBounds()
+        return cachedBounds
     }
 
     private fun dismissPopupPreview() {
@@ -293,7 +292,6 @@ class KeyView(
             SherpaVoice.addStateListener(voiceStateListener)
             SherpaVoice.indicatorAttached(true)
             voiceIndicatorRegistered = true
-            // The keyboard just appeared: have the model loaded by the time the key is pressed.
             SherpaVoice.warmUp(service.applicationContext)
         }
     }
@@ -318,11 +316,6 @@ class KeyView(
         )
     }
 
-    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        super.onLayout(changed, left, top, right, bottom)
-        boundsValid = false
-    }
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
@@ -333,41 +326,24 @@ class KeyView(
             val label = key.getLabel().let {
                 if (it == "enter_labels") keyboardView.labelEnter else it
             }
-
-            if (label.isNotEmpty()) {
-                drawLabel(canvas, label)
-            }
-
+            if (label.isNotEmpty()) drawLabel(canvas, label)
             val symbol = key.symbolLabel
-            if (symbol.isNotEmpty()) {
-                drawSymbol(canvas, symbol)
-            }
-
+            if (symbol.isNotEmpty()) drawSymbol(canvas, symbol)
             val hint = key.hint
-            if (hint.isNotEmpty()) {
-                drawSymbol(canvas, hint, isTop = false)
-            }
+            if (hint.isNotEmpty()) drawSymbol(canvas, hint, isTop = false)
         }
-
         drawVoiceListeningIndicator(canvas)
     }
 
-    /**
-     * Voice status shown inside the voice key itself (the space bar): while listening the label is
-     * replaced by a live waveform that follows the microphone level; while preparing / finishing it
-     * shows a short status word. The pulsing outline marks the key as the one to tap to stop.
-     */
     private fun drawVoiceListeningIndicator(canvas: Canvas) {
         val state = SherpaVoice.phase
         if (!isVoiceKey || voiceHolding || state == SherpaVoice.Phase.IDLE) return
-
         val now = android.os.SystemClock.uptimeMillis()
         val t = (now % 1_600L) / 1_600f
         val pulse = (0.5f + 0.5f * kotlin.math.sin(t * 2f * Math.PI)).toFloat()
         val w = width.toFloat()
         val h = height.toFloat()
         val accent = Color.rgb(43, 112, 238)
-
         if (state == SherpaVoice.Phase.LISTENING) {
             voiceIndicatorPaint.apply {
                 style = Paint.Style.FILL
@@ -385,10 +361,9 @@ class KeyView(
             for (i in 0 until count) {
                 val dist = kotlin.math.abs(i - mid) / mid
                 val envelope = 1f - 0.65f * dist * dist
-                val wobble =
-                    0.55f + 0.45f * kotlin.math.abs(
-                        kotlin.math.sin(t * 2f * Math.PI * 2f + i * 0.7f),
-                    ).toFloat()
+                val wobble = 0.55f + 0.45f * kotlin.math.abs(
+                    kotlin.math.sin(t * 2f * Math.PI * 2f + i * 0.7f),
+                ).toFloat()
                 val amp = (0.1f + 0.9f * level) * envelope * wobble
                 val barH = maxOf(dp(2.5f), amp * h * 0.56f)
                 val left = startX + i * (barW + gap)
@@ -435,12 +410,7 @@ class KeyView(
             textPaint.apply {
                 color = textColor
                 this.textSize = textSize
-                typeface =
-                    if (label.length > 1 && !label.isIconFont) {
-                        theme.fonts.longText
-                    } else {
-                        theme.fonts.key
-                    }
+                typeface = if (label.length > 1 && !label.isIconFont) theme.fonts.longText else theme.fonts.key
                 clearShadowLayer()
             }
 
@@ -545,17 +515,15 @@ class KeyView(
             }
         }
     }
-
     private companion object {
-        val voiceBehaviors =
-            listOf(
-                KeyBehavior.CLICK,
-                KeyBehavior.LONG_CLICK,
-                KeyBehavior.DOUBLE_CLICK,
-                KeyBehavior.SWIPE_UP,
-                KeyBehavior.SWIPE_DOWN,
-                KeyBehavior.SWIPE_LEFT,
-                KeyBehavior.SWIPE_RIGHT,
-            )
+        val voiceBehaviors = listOf(
+            KeyBehavior.CLICK,
+            KeyBehavior.LONG_CLICK,
+            KeyBehavior.DOUBLE_CLICK,
+            KeyBehavior.SWIPE_UP,
+            KeyBehavior.SWIPE_DOWN,
+            KeyBehavior.SWIPE_LEFT,
+            KeyBehavior.SWIPE_RIGHT,
+        )
     }
 }

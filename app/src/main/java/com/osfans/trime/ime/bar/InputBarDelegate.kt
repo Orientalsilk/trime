@@ -25,7 +25,7 @@ import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.R
 import com.osfans.trime.core.Candidates
 import com.osfans.trime.core.RimeMessage
-import com.osfans.trime.daemon.RimeSession
+import com.osfans.trime.daemon.RimeConnection
 import com.osfans.trime.daemon.launchOnReady
 import com.osfans.trime.data.clip.ClipboardEntity
 import com.osfans.trime.data.clip.ClipboardHelper
@@ -37,14 +37,12 @@ import com.osfans.trime.ime.bar.ui.CandidateUi
 import com.osfans.trime.ime.bar.ui.TabUi
 import com.osfans.trime.ime.broadcast.InputBroadcastReceiver
 import com.osfans.trime.ime.candidates.compact.CompactCandidateDelegate
-import com.osfans.trime.ime.candidates.unrolled.window.FlexboxUnrolledCandidateWindow
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.keyboard.CommonKeyboardActionListener
 import com.osfans.trime.ime.keyboard.KeyBehavior
-import com.osfans.trime.ime.keyboard.KeyboardWindow
-import com.osfans.trime.ime.switches.SwitchOptionWindow
-import com.osfans.trime.ime.window.BoardWindow
-import com.osfans.trime.ime.window.BoardWindowManager
+import com.osfans.trime.ime.page.InputNavigator
+import com.osfans.trime.ime.page.InputPage
+import com.osfans.trime.ime.page.InputRoute
 import com.osfans.trime.sms.SmsCodeStore
 import com.osfans.trime.sms.SmsPermissionActivity
 import com.osfans.trime.ui.main.ClipEditActivity
@@ -73,16 +71,14 @@ class InputBarDelegate(override val di: DI) :
     private val service: TrimeInputMethodService by instance()
     private val scope: ThemeScope by instance()
     private val theme: Theme get() = scope.theme
-    private val windowManager: BoardWindowManager by instance()
+    private val navigator: InputNavigator by instance()
     private val commonKeyboardActionListener: CommonKeyboardActionListener by instance()
     private val candidate: CompactCandidateDelegate by instance()
-    private val rime: RimeSession by instance()
+    private val rime: RimeConnection by instance()
 
     val themedHeight = theme.style.run { candidateViewHeight + commentHeight }
 
     private val prefs = AppPrefs.defaultInstance()
-
-    private val hideQuickBar by prefs.keyboard.hideInputBar
 
     private val clipboardSuggestion by prefs.clipboard.clipboardSuggestion
 
@@ -96,10 +92,10 @@ class InputBarDelegate(override val di: DI) :
     private var isInlineSuggestionPresent: Boolean = false
 
     private val smsCodeSuggestion by prefs.clipboard.smsCodeSuggestion
-
-    // The verification code currently offered in the suggestion slot (null: the slot holds the clipboard).
     private var shownSmsCode: String? = null
     private var shownSmsAt: Long = 0L
+    private var showingSmsHint = false
+    private var lastSmsHintAt = 0L
 
     @Keep
     private val onSmsCodeListener = SmsCodeStore.Listener { entry ->
@@ -113,16 +109,13 @@ class InputBarDelegate(override val di: DI) :
         alwaysUi.clipboardUi.text.text = "验证码 ${entry.code}"
         shownSmsCode = entry.code
         shownSmsAt = entry.receivedAt
+        showingSmsHint = false
         isClipboardFresh = true
         launchClipboardTimeoutJob(remaining)
         evalAlwaysUiState()
     }
 
-    // True while the suggestion slot shows the "turn on the SMS permission" hint.
-    private var showingSmsHint = false
-    private var lastSmsHintAt = 0L
-
-    /** Without the SMS permission no code can be read, so offer a tap-to-enable hint (at most every 30 min). */
+    /** Show a tap-to-enable hint instead of prompting for SMS access automatically. */
     private fun showSmsPermissionHint() {
         if (!smsCodeSuggestion) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) ==
@@ -196,22 +189,29 @@ class InputBarDelegate(override val di: DI) :
         AlwaysUi(context, scope) { action ->
             // A touch that started on the toolbar can finish after candidates replace it.
             // ViewAnimator keeps that touch target even when its child becomes GONE.
-            if (barStateMachine.currentState != QuickBarStateMachine.State.Always) return@AlwaysUi
+            if (barStateMachine.currentState != InputBarStateMachine.State.Always) return@AlwaysUi
             if (action.isNotEmpty()) {
                 commonKeyboardActionListener.listener.onAction(theme.resolveAction(action))
             } else {
-                windowManager.attachWindow(SwitchOptionWindow(di))
+                navigator.open(InputRoute.Switches)
             }
         }.apply {
             hideKeyboardButton.apply {
                 setOnClickListener { service.requestHideSelf(0) }
                 onSwipe = swipeDownHideKeyboardCallback
             }
+            floatingToggleButton.apply {
+                contentDescription = context.getString(R.string.floating_keyboard_float)
+                setOnClickListener {
+                    service.requestFloatingMode(!service.isFloatingKeyboardActive)
+                }
+            }
             clipboardUi.suggestionView.apply {
                 setOnClickListener {
                     if (showingSmsHint) {
                         context.startActivity(
-                            Intent(context, SmsPermissionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            Intent(context, SmsPermissionActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         )
                         dismissClipboardSuggestion()
                         return@setOnClickListener
@@ -237,7 +237,6 @@ class InputBarDelegate(override val di: DI) :
     private fun dismissClipboardSuggestion() {
         showingSmsHint = false
         if (shownSmsCode != null) {
-            // A code that was used or dismissed is not offered again.
             SmsCodeStore.clear(context)
             shownSmsCode = null
         }
@@ -260,55 +259,32 @@ class InputBarDelegate(override val di: DI) :
     }
 
     private val barStateMachine =
-        QuickBarStateMachine.new {
+        InputBarStateMachine.new {
             switchUiByState(it)
         }
 
-    val unrollButtonStateMachine =
-        UnrollButtonStateMachine.new {
-            when (it) {
-                UnrollButtonStateMachine.State.ClickToAttachWindow -> {
-                    setUnrollButtonToAttach()
-                    setUnrollButtonEnabled(true)
-                }
-
-                UnrollButtonStateMachine.State.ClickToDetachWindow -> {
-                    setUnrollButtonToDetach()
-                    setUnrollButtonEnabled(true)
-                }
-
-                UnrollButtonStateMachine.State.Hidden -> {
-                    setUnrollButtonEnabled(false)
-                }
-            }
-        }
-
-    private fun setUnrollButtonToAttach() {
+    private fun initUnrollButton() {
         candidateUi.unrollButton.setOnClickListener {
-            windowManager.attachWindow(FlexboxUnrolledCandidateWindow(di))
+            navigator.open(InputRoute.Candidates)
         }
         candidateUi.unrollButton.setIcon(R.drawable.ic_baseline_expand_more_24)
     }
 
-    private fun setUnrollButtonToDetach() {
-        candidateUi.unrollButton.setOnClickListener {
-            windowManager.attachWindow(KeyboardWindow)
+    init {
+        initUnrollButton()
+        candidate.onCanExpandChanged = { enabled ->
+            candidateUi.unrollButton.visibility = if (enabled) View.VISIBLE else View.INVISIBLE
         }
-        candidateUi.unrollButton.setIcon(R.drawable.ic_baseline_expand_less_24)
-    }
-
-    private fun setUnrollButtonEnabled(enabled: Boolean) {
-        candidateUi.unrollButton.visibility = if (enabled) View.VISIBLE else View.INVISIBLE
     }
 
     override fun onCandidateListUpdate(data: Candidates.Bulk) {
         barStateMachine.push(
-            QuickBarStateMachine.TransitionEvent.CandidatesUpdated,
-            QuickBarStateMachine.BooleanKey.CandidateEmpty to data.candidates.isEmpty(),
+            InputBarStateMachine.TransitionEvent.CandidatesUpdated,
+            InputBarStateMachine.BooleanKey.CandidateEmpty to data.candidates.isEmpty(),
         )
     }
 
-    private fun switchUiByState(state: QuickBarStateMachine.State) {
+    private fun switchUiByState(state: InputBarStateMachine.State) {
         val index = state.ordinal
         if (view.displayedChild == index) return
         val new = view.getChildAt(index)
@@ -322,12 +298,6 @@ class InputBarDelegate(override val di: DI) :
 
     val view by lazy {
         ViewAnimator(context).apply {
-            visibility =
-                if (hideQuickBar) {
-                    View.GONE
-                } else {
-                    View.VISIBLE
-                }
             background =
                 scope.decorDrawable(
                     "candidate_background",
@@ -344,6 +314,10 @@ class InputBarDelegate(override val di: DI) :
             SmsCodeStore.addListener(onSmsCodeListener)
             syncToolbarOptionStates()
         }
+    }
+
+    fun setFloatingActive(active: Boolean) {
+        alwaysUi.setFloatingActive(active)
     }
 
     /** Restyles the bar after a scheme switch without rebuilding its views. */
@@ -363,7 +337,6 @@ class InputBarDelegate(override val di: DI) :
     }
 
     override fun onStartInput(info: EditorInfo) {
-        // A code that arrived while the keyboard was away is offered as soon as it opens.
         val pending = SmsCodeStore.fresh(context)
         if (pending != null) {
             if (pending.receivedAt != shownSmsAt) showSmsCode(pending)
@@ -373,19 +346,25 @@ class InputBarDelegate(override val di: DI) :
         evalAlwaysUiState()
     }
 
-    override fun onWindowAttached(window: BoardWindow) {
-        if (window is BoardWindow.BarBoardWindow) {
-            tabUi.setTitle(window.title)
-            window.onCreateBarView()?.let { tabUi.addExternal(it, window.showTitle) }
-            tabUi.setBackButtonOnClickListener {
-                windowManager.attachWindow(KeyboardWindow)
-            }
-            barStateMachine.push(QuickBarStateMachine.TransitionEvent.BarBoardWindowAttached)
+    /**
+     * Binds the bar to the page on screen. The host calls this after a page was
+     * shown, so the bar no longer depends on broadcast event ordering.
+     */
+    fun bindPage(page: InputPage?) {
+        // Whether the bar is shown at all is the host's decision; here only its
+        // contents are bound, so both happen in the same layout pass.
+        val spec = page?.takeIf { it.showsBar }?.barSpec()
+        if (spec == null) {
+            barStateMachine.push(InputBarStateMachine.TransitionEvent.PageHidden)
+            return
         }
-    }
-
-    override fun onWindowDetached(window: BoardWindow) {
-        barStateMachine.push(QuickBarStateMachine.TransitionEvent.WindowDetached)
+        // Another page with a bar may have left its extra view behind; the
+        // state machine only clears it when the bar leaves the tab state.
+        tabUi.removeExternal()
+        tabUi.setTitle(spec.title)
+        tabUi.setBackButtonOnClickListener { navigator.back() }
+        spec.external?.let { tabUi.addExternal(it, spec.showTitle) }
+        barStateMachine.push(InputBarStateMachine.TransitionEvent.PageWithBarShown)
     }
 
     private val suggestionSize by lazy {

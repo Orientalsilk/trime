@@ -6,9 +6,9 @@
 package com.osfans.trime.data.clip
 
 import android.content.Context
+import androidx.room.withTransaction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import androidx.room.withTransaction
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -36,11 +36,7 @@ object FavoriteHelper : CoroutineScope by CoroutineScope(SupervisorJob() + Dispa
 
     fun categoriesFlow(): Flow<List<String>> = dao.categoriesFlow()
 
-    suspend fun updateMeta(
-        id: Int,
-        category: String,
-        note: String,
-    ) {
+    suspend fun updateMeta(id: Int, category: String, note: String) {
         dao.updateMeta(id, category.trim(), note.trim())
     }
 
@@ -69,7 +65,7 @@ object FavoriteHelper : CoroutineScope by CoroutineScope(SupervisorJob() + Dispa
      *
      * Favorites keep plain text only, so callers must never pass the text of a
      * sensitive clip here; hide the action instead (see `ClipboardAdapter` and
-     * `SegmentsWindow`).
+     * `SegmentsPage`).
      */
     fun addNewEntity(text: String) {
         launch {
@@ -79,10 +75,8 @@ object FavoriteHelper : CoroutineScope by CoroutineScope(SupervisorJob() + Dispa
                 try {
                     dao.find(text)?.let {
                         lastEntity = it.copy(timestamp = timestamp, sortOrder = timestamp)
-                        database.withTransaction {
-                            dao.updateTimestamp(it.id, timestamp)
-                            dao.updateSortOrder(it.id, timestamp)
-                        }
+                        dao.updateTimestamp(it.id, timestamp)
+                        dao.updateSortOrder(it.id, timestamp)
                         return@withLock
                     }
                     val entity = FavoriteEntity(text = text)

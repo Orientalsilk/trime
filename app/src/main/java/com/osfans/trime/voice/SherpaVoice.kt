@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -57,6 +58,9 @@ object SherpaVoice {
     private const val AUTO_STOP_AFTER_SPEECH_SILENCE_MS = 2_500L
     private const val AUTO_STOP_NO_SPEECH_MS = 12_000L
     private const val MAX_SECONDS = 300
+
+    // Drain already-captured microphone frames after a manual stop before flushing the decoder.
+    private const val MAX_TAIL_DRAIN_READS = 20
     private const val IDLE_RELEASE_MS = 10 * 60_000L
     private const val PUNCT = "punct.int8.onnx"
     private const val MODEL_DIR_NAME = "sherpa-paraformer-zh-en"
@@ -147,7 +151,7 @@ object SherpaVoice {
         if (text.isBlank()) return text
         return runCatching {
             val p = getPunctuation(dir)
-            p?.addPunctuation(text)?.trim()?.ifBlank { null } ?: text
+            p?.addPunctuation(text)?.trim()?.ifBlank { null }?.let { VoiceText.preserveContent(text, it) } ?: text
         }.getOrElse {
             Timber.e(it, "punctuation failed")
             text
@@ -599,13 +603,36 @@ object SherpaVoice {
             }
 
             setPhase(Phase.FINISHING)
+            // AudioRecord may still contain microphone frames captured just before the user
+            // released the key. The main loop exits as soon as stopRequested is observed, so
+            // drain its non-blocking queue before sending the final silence to Paraformer.
+            // Otherwise the last syllable can be cut off even though the recognizer is flushed.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                var tailReads = 0
+                while (tailReads < MAX_TAIL_DRAIN_READS) {
+                    val n = audioRecord.read(buffer, 0, buffer.size, AudioRecord.READ_NON_BLOCKING)
+                    if (n <= 0) break
+                    val samples = FloatArray(n) { buffer[it] / 32768f }
+                    stream.acceptWaveform(samples, SAMPLE_RATE)
+                    while (rec.isReady(stream)) {
+                        rec.decode(stream)
+                    }
+                    val tailText = rec.getResult(stream).text.trim()
+                    if (tailText.isNotBlank()) {
+                        lastShown = tailText
+                        showComposing(service, VoiceText.glue(held, tailText))
+                    }
+                    tailReads++
+                }
+            }
+
             // Flush remaining audio for a clean final result.
             stream.acceptWaveform(FloatArray(SAMPLE_RATE / 2), SAMPLE_RATE)
             stream.inputFinished()
             while (rec.isReady(stream)) {
                 rec.decode(stream)
             }
-            val finalText = rec.getResult(stream).text.trim().ifBlank { lastShown.trim() }
+            val finalText = VoiceText.preferFinal(rec.getResult(stream).text.trim(), lastShown.trim())
             if (finalText.isNotBlank() && finalText != held) {
                 val older = VoiceText.commitHeld(held, finalText, punct)
                 if (older.isNotBlank()) {
