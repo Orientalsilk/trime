@@ -5,6 +5,9 @@
 
 package com.osfans.trime.ime.bar
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Size
 import android.view.ContextThemeWrapper
@@ -40,6 +43,8 @@ import com.osfans.trime.ime.keyboard.KeyBehavior
 import com.osfans.trime.ime.page.InputNavigator
 import com.osfans.trime.ime.page.InputPage
 import com.osfans.trime.ime.page.InputRoute
+import com.osfans.trime.sms.SmsCodeStore
+import com.osfans.trime.sms.SmsPermissionActivity
 import com.osfans.trime.ui.main.ClipEditActivity
 import com.osfans.trime.util.AppUtils
 import kotlinx.coroutines.Job
@@ -86,6 +91,47 @@ class InputBarDelegate(override val di: DI) :
     private var isClipboardFresh: Boolean = false
     private var isInlineSuggestionPresent: Boolean = false
 
+    private val smsCodeSuggestion by prefs.clipboard.smsCodeSuggestion
+    private var shownSmsCode: String? = null
+    private var shownSmsAt: Long = 0L
+    private var showingSmsHint = false
+    private var lastSmsHintAt = 0L
+
+    @Keep
+    private val onSmsCodeListener = SmsCodeStore.Listener { entry ->
+        service.lifecycleScope.launch { showSmsCode(entry) }
+    }
+
+    private fun showSmsCode(entry: SmsCodeStore.Entry) {
+        if (!smsCodeSuggestion) return
+        val remaining = SmsCodeStore.TTL_MS - (System.currentTimeMillis() - entry.receivedAt)
+        if (remaining <= 0L) return
+        alwaysUi.clipboardUi.text.text = "验证码 ${entry.code}"
+        shownSmsCode = entry.code
+        shownSmsAt = entry.receivedAt
+        showingSmsHint = false
+        isClipboardFresh = true
+        launchClipboardTimeoutJob(remaining)
+        evalAlwaysUiState()
+    }
+
+    /** Show a tap-to-enable hint instead of prompting for SMS access automatically. */
+    private fun showSmsPermissionHint() {
+        if (!smsCodeSuggestion) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        val now = System.currentTimeMillis()
+        if (now - lastSmsHintAt < 30 * 60_000L) return
+        lastSmsHintAt = now
+        alwaysUi.clipboardUi.text.text = "点此开启短信权限，自动读取验证码"
+        shownSmsCode = null
+        showingSmsHint = true
+        isClipboardFresh = true
+        launchClipboardTimeoutJob(15_000L)
+        evalAlwaysUiState()
+    }
+
     @Keep
     private val onClipboardUpdateListener = ClipboardHelper.OnClipboardUpdateListener {
         if (!clipboardSuggestion) return@OnClipboardUpdateListener
@@ -93,6 +139,8 @@ class InputBarDelegate(override val di: DI) :
             if (it.text.isEmpty()) {
                 isClipboardFresh = false
             } else {
+                shownSmsCode = null
+                showingSmsHint = false
                 alwaysUi.clipboardUi.text.text = if (it.sensitive && clipboardMaskSensitive) {
                     ClipboardEntity.BULLET.repeat(min(42, it.text.length))
                 } else {
@@ -105,12 +153,13 @@ class InputBarDelegate(override val di: DI) :
         }
     }
 
-    private fun launchClipboardTimeoutJob() {
+    private fun launchClipboardTimeoutJob(timeout: Long = clipboardSuggestionTimeout * 1000L) {
         clipboardTimeoutJob?.cancel()
-        val timeout = clipboardSuggestionTimeout * 1000L
         if (timeout < 0L) return
         clipboardTimeoutJob = service.lifecycleScope.launch {
             delay(timeout)
+            shownSmsCode = null
+            showingSmsHint = false
             isClipboardFresh = false
             clipboardTimeoutJob = null
             evalAlwaysUiState()
@@ -157,11 +206,20 @@ class InputBarDelegate(override val di: DI) :
             }
             clipboardUi.suggestionView.apply {
                 setOnClickListener {
-                    val content = ClipboardHelper.lastEntity?.text
+                    if (showingSmsHint) {
+                        context.startActivity(
+                            Intent(context, SmsPermissionActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        dismissClipboardSuggestion()
+                        return@setOnClickListener
+                    }
+                    val content = shownSmsCode ?: ClipboardHelper.lastEntity?.text
                     content?.let { service.commitText(it) }
                     dismissClipboardSuggestion()
                 }
                 setOnLongClickListener {
+                    if (shownSmsCode != null || showingSmsHint) return@setOnLongClickListener true
                     ClipboardHelper.lastEntity?.let {
                         AppUtils.launchClipEdit(context, it.id, ClipEditActivity.FROM_CLIPBOARD)
                     }
@@ -175,6 +233,11 @@ class InputBarDelegate(override val di: DI) :
     }
 
     private fun dismissClipboardSuggestion() {
+        showingSmsHint = false
+        if (shownSmsCode != null) {
+            SmsCodeStore.clear(context)
+            shownSmsCode = null
+        }
         clipboardTimeoutJob?.cancel()
         clipboardTimeoutJob = null
         isClipboardFresh = false
@@ -246,6 +309,7 @@ class InputBarDelegate(override val di: DI) :
 
             evalAlwaysUiState()
             ClipboardHelper.addOnUpdateListener(onClipboardUpdateListener)
+            SmsCodeStore.addListener(onSmsCodeListener)
             syncToolbarOptionStates()
         }
     }
@@ -271,6 +335,12 @@ class InputBarDelegate(override val di: DI) :
     }
 
     override fun onStartInput(info: EditorInfo) {
+        val pending = SmsCodeStore.fresh(context)
+        if (pending != null) {
+            if (pending.receivedAt != shownSmsAt) showSmsCode(pending)
+        } else {
+            showSmsPermissionHint()
+        }
         evalAlwaysUiState()
     }
 

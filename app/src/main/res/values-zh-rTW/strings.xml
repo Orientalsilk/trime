@@ -244,6 +244,7 @@
     <string name="backup">備份</string>
     <string name="clipboard_listening">記錄剪貼簿歷史</string>
     <string name="clipboard_return_after_paste">貼上後返回</string>
+    <string name="sms_code_suggestion">顯示簡訊驗證碼提示</string>
     <string name="clipboard_mask_sensitive">隱藏敏感資料（例如密碼）</string>
     <string name="source_code">原始碼</string>
     <string name="git_repo">Git 儲存庫</string>
