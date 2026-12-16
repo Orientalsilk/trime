@@ -124,8 +124,8 @@ class ClipboardEntityUi(
     private fun cardDrawable() = scope.decorDrawable(
         "key_back_color",
         "key_border_color",
-        dp(theme.style.keyBorder).coerceAtMost(dp(1)),
-        dp(theme.style.roundCorner).coerceAtLeast(dp(8f)),
+        ctx.dp(theme.style.keyBorder).coerceAtMost(ctx.dp(1)),
+        ctx.dp(theme.style.roundCorner).coerceAtLeast(ctx.dp(8f)),
     )
 
     override val root =
