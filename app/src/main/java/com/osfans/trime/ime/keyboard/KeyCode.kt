@@ -12,7 +12,12 @@ import timber.log.Timber
 
 object KeyCode {
     // Last-resort Android key-name lookup. Injectable so JVM tests do not call the Android stub.
-    internal val defaultAndroidKeyNameToCode: (String) -> Int = { KeyEvent.keyCodeFromString("KEYCODE_$it") }
+    internal val defaultAndroidKeyNameToCode: (String) -> Int = { name ->
+        // Android framework methods are stubs in local JVM unit tests. Keep
+        // production lookup when available, but let the Rime mapping fallback run
+        // when the framework lookup is unavailable.
+        runCatching { KeyEvent.keyCodeFromString("KEYCODE_$name") }.getOrDefault(0)
+    }
     internal var androidKeyNameToCode: (String) -> Int = defaultAndroidKeyNameToCode
 
     fun isStandardKey(code: Int): Boolean = code in 1 until RimeKeyMapping.SYMBOL_CODE_OFFSET
