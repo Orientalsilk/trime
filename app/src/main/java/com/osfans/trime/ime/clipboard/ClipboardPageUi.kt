@@ -67,7 +67,7 @@ class ClipboardPageUi(override val ctx: Context) : Ui {
         }
         categoryBar.visibility = View.VISIBLE
         categoryRow.removeAllViews()
-        val items = listOf("" to "全部") + categories.map { it to it }
+        val items = listOf("" to "鍏ㄩ儴") + categories.map { it to it }
         items.forEach { (key, label) ->
             val isSelected = key == selected
             val chip =

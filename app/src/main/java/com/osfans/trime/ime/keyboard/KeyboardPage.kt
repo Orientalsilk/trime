@@ -127,7 +127,7 @@ class KeyboardPage(di: DI) :
     /**
      * Built keyboards are expensive: one [Keyboard] with all its keys plus one [KeyboardView]
      * with a view per key. Keep a few of them so switching between the common layouts stays
-     * instant, but never unbounded — a theme can define dozens of keyboards.
+     * instant, but never unbounded 鈥?a theme can define dozens of keyboards.
      *
      * Access order so the least recently used entry is evicted first; the current keyboard is
      * always the most recently used one and is additionally excluded from eviction.
@@ -184,7 +184,7 @@ class KeyboardPage(di: DI) :
         activeKeyboard?.lastAsciiMode = rime.run { statusCached }.isAsciiMode
     }
 
-    /** 计算键盘可用宽度：优先使用已测量的容器宽度，否则回退到系统窗口测量。 */
+    /** 璁＄畻閿洏鍙敤瀹藉害锛氫紭鍏堜娇鐢ㄥ凡娴嬮噺鐨勫鍣ㄥ搴︼紝鍚﹀垯鍥為€€鍒扮郴缁熺獥鍙ｆ祴閲忋€?*/
     private fun computeAllowedWidth(): Int {
         val isPortrait = !context.resources.configuration.isLandscape()
 
@@ -290,8 +290,7 @@ class KeyboardPage(di: DI) :
     }
 
     private fun smartMatchKeyboard(): String {
-        // 主题的布局中包含方案id，直接采用
-        val currentSchema = rime.run { statusCached }.schemaId
+        // 涓婚鐨勫竷灞€涓寘鍚柟妗坕d锛岀洿鎺ラ噰鐢?        val currentSchema = rime.run { statusCached }.schemaId
         if (presetKeyboardIds.contains(currentSchema)) {
             return currentSchema
         }
@@ -300,14 +299,12 @@ class KeyboardPage(di: DI) :
             when {
                 alphabet.all { it.isLetter() } -> "qwerty"
 
-                // 包含 26 个字母
-                alphabet.all { it.isLetter() || ",./;".any(it::equals) } -> "qwerty_"
+                // 鍖呭惈 26 涓瓧姣?                alphabet.all { it.isLetter() || ",./;".any(it::equals) } -> "qwerty_"
 
-                // 包含 26 个字母和,./;
+                // 鍖呭惈 26 涓瓧姣嶅拰,./;
                 alphabet.all { it.isLetterOrDigit() } -> "qwerty0"
 
-                // 包含 26 个字母和数字键
-                else -> "default"
+                // 鍖呭惈 26 涓瓧姣嶅拰鏁板瓧閿?                else -> "default"
             }
         return if (presetKeyboardIds.contains(layout)) layout else "default"
     }
@@ -337,8 +334,10 @@ class KeyboardPage(di: DI) :
                     val ascii = activeKeyboard?.asciiKeyboard
                     when {
                         !ascii.isNullOrEmpty() && ascii != ".ascii" -> resolveBaseKeyboard(ascii)
+
                         lastLockKeyboardId.isNotEmpty() && presetKeyboardIds.contains(lastLockKeyboardId) ->
                             lastLockKeyboardId
+
                         else -> smartMatchKeyboard()
                     }
                 }
@@ -357,8 +356,7 @@ class KeyboardPage(di: DI) :
     /** Applies the landscape variant only to the docked keyboard. */
     private fun resolveKeyboardId(baseId: String): String {
         var final = baseId
-        // 切换到横屏布局；悬浮键盘始终使用竖屏布局。
-        if (!isFloating && service.isLandscapeMode()) {
+        // 鍒囨崲鍒版í灞忓竷灞€锛涙偓娴敭鐩樺缁堜娇鐢ㄧ珫灞忓竷灞€銆?        if (!isFloating && service.isLandscapeMode()) {
             val landscape =
                 theme.presetKeyboards[final]?.landscapeKeyboard ?: ""
             if (landscape.isNotEmpty() && presetKeyboardIds.contains(landscape)) final = landscape
@@ -506,7 +504,7 @@ class KeyboardPage(di: DI) :
 
     private fun dispatchCapsState(setShift: (Boolean, Boolean) -> Unit) {
         val status = rime.run { statusCached }
-        // TODO: 启用自动首句大写后，点击方向键时，保持Shift锁定状态功能将无法生效
+        // TODO: 鍚敤鑷姩棣栧彞澶у啓鍚庯紝鐐瑰嚮鏂瑰悜閿椂锛屼繚鎸丼hift閿佸畾鐘舵€佸姛鑳藉皢鏃犳硶鐢熸晥
         if (theme.style.autoCaps == true && status.isAsciiMode && currentKeyboardView?.isCapsOn == false) {
             setShift(false, cursorCapsMode != 0)
         }
@@ -553,7 +551,7 @@ class KeyboardPage(di: DI) :
             }
 
             option == "ascii_mode" && !value.value -> {
-                // 回到中文时，释放 Shift 锁定
+                // 鍥炲埌涓枃鏃讹紝閲婃斁 Shift 閿佸畾
                 activeKeyboard?.resetShift()
             }
         }
