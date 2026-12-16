@@ -29,7 +29,7 @@ object KeyCode {
         // canonical upper-case spelling ("KEYCODE_HELP").
         val upperName = name.uppercase()
         if (upperName != name) {
-            val upperAndroidCode = androidKeyNameToCode(upperName)
+            val upperAndroidCode = runCatching { KeyEvent.keyCodeFromString("KEYCODE_$upperName") }.getOrDefault(0)
             if (upperAndroidCode > 0) return upperAndroidCode
         }
 
