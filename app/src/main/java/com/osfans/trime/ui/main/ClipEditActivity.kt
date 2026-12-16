@@ -42,18 +42,20 @@ class ClipEditActivity : Activity() {
             }
         categoryInput = EditText(this).apply { hint = "分类（可选）"; setSingleLine() }
         noteInput = EditText(this).apply { hint = "备注（可选）"; setSingleLine() }
-        val rootLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val meta = LinearLayout(this@ClipEditActivity).apply {
+        val rootLayout =
+            LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                val pad = dp(12)
-                setPadding(pad, pad / 2, pad, 0)
-                addView(categoryInput)
-                addView(noteInput)
+                val meta =
+                    LinearLayout(this@ClipEditActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        val pad = dp(12)
+                        setPadding(pad, pad / 2, pad, 0)
+                        addView(categoryInput)
+                        addView(noteInput)
+                    }
+                addView(meta)
+                addView(binding.root)
             }
-            addView(meta)
-            addView(binding.root)
-        }
         setContentView(rootLayout)
         inputMethodManager.showSoftInput(editText, 0)
         processIntent(intent)
@@ -112,7 +114,7 @@ class ClipEditActivity : Activity() {
                     FROM_COLLECTION ->
                         FavoriteHelper.get(entityId)?.let {
                             this@ClipEditActivity.clipType = clipType
-                            setEntity(it.id, it.text)
+                            setEntity(it.id, it.text, it.category, it.note)
                         }
                 }
             }
