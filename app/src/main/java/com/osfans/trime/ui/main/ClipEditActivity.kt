@@ -40,8 +40,16 @@ class ClipEditActivity : Activity() {
                 clipEditCancel.setOnClickListener { finish() }
                 clipEditOk.setOnClickListener { finishEditing() }
             }
-        categoryInput = EditText(this).apply { hint = "分类（可选）"; setSingleLine() }
-        noteInput = EditText(this).apply { hint = "备注（可选）"; setSingleLine() }
+        categoryInput =
+            EditText(this).apply {
+                hint = "分类（可选）"
+                setSingleLine()
+            }
+        noteInput =
+            EditText(this).apply {
+                hint = "备注（可选）"
+                setSingleLine()
+            }
         val rootLayout =
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -71,10 +79,12 @@ class ClipEditActivity : Activity() {
                     ClipboardHelper.updateText(entityId, str)
                     ClipboardHelper.updateMeta(entityId, category, note)
                 }
+
                 FROM_COLLECTION -> {
                     FavoriteHelper.updateText(entityId, str)
                     FavoriteHelper.updateMeta(entityId, category, note)
                 }
+
                 else -> {}
             }
             finish()
