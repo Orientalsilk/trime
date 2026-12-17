@@ -200,8 +200,16 @@ abstract class ClipboardAdapter(
         dragItems = null
         val targets = if (enableClipActions) list.filter { it.pinned } else list
         if (targets.isEmpty()) return
-        val base = System.currentTimeMillis() * 1000L
-        val updates = targets.mapIndexed { index, item -> item.id to (base - index * 1000L) }
+        val existingOrders = targets.map { it.sortOrder }
+        val canReuseSlots = existingOrders.all { it > 0L } && existingOrders.toSet().size == existingOrders.size
+        val slots =
+            if (canReuseSlots) {
+                existingOrders.sortedDescending()
+            } else {
+                val base = System.currentTimeMillis() * 1000L
+                List(targets.size) { index -> base - index * 1000L }
+            }
+        val updates = targets.mapIndexed { index, item -> item.id to slots[index] }
         onReorder(updates)
     }
 

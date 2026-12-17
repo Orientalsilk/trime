@@ -40,6 +40,18 @@ class VoiceBarOverlay(
         isClickable = false
     }
 
+    fun applyThemeColors(
+        accentColor: Int,
+        contentColor: Int,
+    ) {
+        if (Color.alpha(accentColor) > 0) fill.color = accentColor
+        if (Color.alpha(contentColor) > 0) {
+            bars.color = contentColor
+            text.color = contentColor
+        }
+        if (visibility == VISIBLE) invalidate()
+    }
+
     private fun sync() {
         val show = SherpaVoice.phase != SherpaVoice.Phase.IDLE && SherpaVoice.isHoldSession
         val next = if (show) VISIBLE else GONE
@@ -96,6 +108,8 @@ class VoiceBarOverlay(
             val label = if (state == SherpaVoice.Phase.PREPARING) "准备中…" else "识别中…"
             canvas.drawText(label, w / 2f, h / 2f - (fm.ascent + fm.descent) / 2f, text)
         }
-        postInvalidateDelayed(50L)
+        if (state == SherpaVoice.Phase.LISTENING) {
+            postInvalidateDelayed(50L)
+        }
     }
 }

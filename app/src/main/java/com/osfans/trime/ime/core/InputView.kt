@@ -216,6 +216,10 @@ class InputView(
     /** Restyles colors after a scheme switch without rebuilding the view tree. */
     fun refreshColors() {
         refreshKeyboardBackground()
+        voiceOverlay.applyThemeColors(
+            scope.colors.hilitedCandidateBackColor,
+            scope.colors.hilitedCandidateTextColor,
+        )
         floatingKeyboard.refreshColors()
         popup.refreshColors()
         inputBar.refreshColors()
@@ -239,6 +243,10 @@ class InputView(
     }
 
     init {
+        voiceOverlay.applyThemeColors(
+            scope.colors.hilitedCandidateBackColor,
+            scope.colors.hilitedCandidateTextColor,
+        )
         floatingKeyboard.initialize()
 
         // MUST call before any operation. Pages manage their own subscription:
