@@ -130,7 +130,12 @@ object ClipboardHelper :
         }
     }
 
-    suspend fun pin(id: Int) = dao.updatePinned(id, true)
+    suspend fun pin(id: Int) {
+        database.withTransaction {
+            dao.updatePinned(id, true)
+            dao.updateSortOrder(id, System.currentTimeMillis() * 1000L)
+        }
+    }
 
     suspend fun unpin(id: Int) = dao.updatePinned(id, false)
 
@@ -184,10 +189,13 @@ object ClipboardHelper :
                 }
                 try {
                     dao.find(entity.text, entity.sensitive)?.let {
-                        updateLastEntity(it.copy(timestamp = entity.timestamp, sortOrder = entity.timestamp))
+                        val newSortOrder = if (it.pinned) entity.timestamp * 1000L else it.sortOrder
+                        updateLastEntity(it.copy(timestamp = entity.timestamp, sortOrder = newSortOrder))
                         database.withTransaction {
                             dao.updateTimestamp(it.id, entity.timestamp)
-                            dao.updateSortOrder(it.id, entity.timestamp)
+                            if (it.pinned) {
+                                dao.updateSortOrder(it.id, newSortOrder)
+                            }
                         }
                         return@withLock
                     }
@@ -199,7 +207,6 @@ object ClipboardHelper :
                             dao.get(rowId) ?: entity
                         }
                     updateLastEntity(insertedEntity)
-                    updateItemCount()
                 } catch (exception: Exception) {
                     Timber.w("Failed to update clipboard database: $exception")
                     updateLastEntity(entity)
@@ -214,7 +221,7 @@ object ClipboardHelper :
         if (unpinned.size > limit) {
             val outdated =
                 unpinned
-                    .sortedBy { it.id }
+                    .sortedBy { it.timestamp }
                     .getOrNull(unpinned.size - limit)
             dao.deleteUnpinnedEarlierThan(outdated?.timestamp ?: System.currentTimeMillis())
         }
