@@ -74,7 +74,7 @@ abstract class ClipboardAdapter(
                     }
                 }
             }
-        }
+        }.trimEnd('\n', '\r', ' ')
     }
 
     private var popupMenu: PopupMenu? = null

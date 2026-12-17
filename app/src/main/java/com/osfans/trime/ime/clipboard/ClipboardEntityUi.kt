@@ -60,7 +60,7 @@ class ClipboardEntityUi(
             textSize = 13.5f
             typeface = theme.fonts.key
             setLineSpacing(dp(2f), 1.0f)
-            setPaddingDp(12, 8, 6, 8)
+            setPaddingDp(12, 8, 12, 8)
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(scope.colors.keyTextColor)
         }
@@ -78,7 +78,7 @@ class ClipboardEntityUi(
             gravity = Gravity.CENTER
             setTextColor(scope.colors.keySymbolColor)
             alpha = 0.38f
-            setPaddingDp(4, 0, 6, 0)
+            setPaddingDp(4, 10, 6, 2)
         }
 
     val pin =
@@ -114,9 +114,9 @@ class ClipboardEntityUi(
             )
             add(
                 pin,
-                lParams(dp(12), dp(12)) {
-                    topOfParent(dp(6))
-                    before(dragHandle, dp(2))
+                lParams(dp(11), dp(11)) {
+                    topOfParent(dp(5))
+                    endOfParent(dp(12))
                 },
             )
         }
@@ -152,7 +152,7 @@ class ClipboardEntityUi(
         val hasMeta = meta.isNotEmpty()
         metaTextView.text = meta
         metaTextView.visibility = if (hasMeta) View.VISIBLE else View.GONE
-        textView.setPaddingDp(12, if (hasMeta) 2 else 8, 6, 8)
+        textView.setPaddingDp(12, if (hasMeta) 2 else 8, 12, 8)
     }
 
     /** Restyles the row after a scheme switch. */

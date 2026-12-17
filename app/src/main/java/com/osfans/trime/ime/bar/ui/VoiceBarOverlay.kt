@@ -83,7 +83,7 @@ class VoiceBarOverlay(
         if (state == SherpaVoice.Phase.LISTENING) {
             val barW = dp(2f)
             val gap = dp(3f)
-            val usable = w * 0.5f
+            val usable = w * 0.44f
             val count = ((usable + gap) / (barW + gap)).toInt().coerceAtLeast(9) or 1
             val total = count * barW + (count - 1) * gap
             val startX = (w - total) / 2f
@@ -94,14 +94,14 @@ class VoiceBarOverlay(
                 val envelope = 1f - 0.65f * dist * dist
                 val wobble = 0.55f + 0.45f * abs(sin(t * 2f * Math.PI * 2f + i * 0.7f)).toFloat()
                 val amp = (0.1f + 0.9f * level) * envelope * wobble
-                val barH = maxOf(dp(3f), amp * (h - inset * 4))
+                val barH = maxOf(dp(4.5f), amp * (h - inset * 4))
                 val left = startX + i * (barW + gap)
                 val top = (h - barH) / 2f
                 canvas.drawRoundRect(left, top, left + barW, top + barH, barW / 2f, barW / 2f, bars)
             }
             text.textSize = sp(12f)
             val fm = text.fontMetrics
-            canvas.drawText("松开结束", w - dp(48f), h / 2f - (fm.ascent + fm.descent) / 2f, text)
+            canvas.drawText("松开结束", w - dp(54f), h / 2f - (fm.ascent + fm.descent) / 2f, text)
         } else {
             text.textSize = sp(14f)
             val fm = text.fontMetrics
