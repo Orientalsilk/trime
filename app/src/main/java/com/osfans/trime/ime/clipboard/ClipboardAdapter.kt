@@ -7,7 +7,9 @@ package com.osfans.trime.ime.clipboard
 
 import android.annotation.SuppressLint
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.widget.PopupMenu
 import androidx.recyclerview.widget.DiffUtil
@@ -101,13 +103,20 @@ abstract class ClipboardAdapter(
                 category = item.category,
                 note = item.note,
             )
-            dragHandle.setOnTouchListener { _, event ->
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                    onStartDrag(holder)
-                    true
-                } else {
-                    false
+            val canDrag = !enableClipActions || item.pinned
+            dragHandle.visibility = if (canDrag) View.VISIBLE else View.GONE
+            if (canDrag) {
+                dragHandle.setOnTouchListener { view, event ->
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        onStartDrag(holder)
+                        true
+                    } else {
+                        false
+                    }
                 }
+            } else {
+                dragHandle.setOnTouchListener(null)
             }
             root.setOnClickListener {
                 onPaste(item)
@@ -179,6 +188,7 @@ abstract class ClipboardAdapter(
         val list = dragItems ?: return false
         val fromItem = list.getOrNull(from) ?: return false
         val toItem = list.getOrNull(to) ?: return false
+        if (enableClipActions && !fromItem.pinned) return false
         if (fromItem.pinned != toItem.pinned) return false
         Collections.swap(list, from, to)
         notifyItemMoved(from, to)
@@ -188,8 +198,10 @@ abstract class ClipboardAdapter(
     fun onDragEnd() {
         val list = dragItems ?: return
         dragItems = null
+        val targets = if (enableClipActions) list.filter { it.pinned } else list
+        if (targets.isEmpty()) return
         val base = System.currentTimeMillis() * 1000L
-        val updates = list.mapIndexed { index, item -> item.id to (base - index * 1000L) }
+        val updates = targets.mapIndexed { index, item -> item.id to (base - index * 1000L) }
         onReorder(updates)
     }
 

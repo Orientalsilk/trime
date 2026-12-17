@@ -76,21 +76,22 @@ object FavoriteHelper : CoroutineScope by CoroutineScope(SupervisorJob() + Dispa
             mutex.withLock {
                 if (text.isBlank()) return@withLock
                 val timestamp = System.currentTimeMillis()
+                val sortOrder = timestamp * 1000L
                 try {
                     dao.find(text)?.let {
-                        lastEntity = it.copy(timestamp = timestamp, sortOrder = timestamp)
+                        lastEntity = it.copy(timestamp = timestamp, sortOrder = sortOrder)
                         database.withTransaction {
                             dao.updateTimestamp(it.id, timestamp)
-                            dao.updateSortOrder(it.id, timestamp)
+                            dao.updateSortOrder(it.id, sortOrder)
                         }
                         return@withLock
                     }
-                    val entity = FavoriteEntity(text = text)
+                    val entity = FavoriteEntity(text = text, timestamp = timestamp, sortOrder = sortOrder)
                     val rowId = dao.insert(entity)
                     lastEntity = dao.get(rowId) ?: entity
                 } catch (e: Exception) {
                     Timber.w("Failed to update favorite database: $e")
-                    lastEntity = FavoriteEntity(text = text, timestamp = timestamp)
+                    lastEntity = FavoriteEntity(text = text, timestamp = timestamp, sortOrder = sortOrder)
                 }
             }
         }

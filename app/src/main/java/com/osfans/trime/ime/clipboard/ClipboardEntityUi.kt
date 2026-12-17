@@ -98,7 +98,7 @@ class ClipboardEntityUi(
             minHeight = dp(40)
             add(
                 dragHandle,
-                lParams(dp(28), matchParent) {
+                lParams(dp(36), matchParent) {
                     endOfParent()
                     topOfParent()
                     bottomOfParent()

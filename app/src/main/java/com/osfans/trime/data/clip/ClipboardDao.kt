@@ -47,14 +47,19 @@ interface ClipboardDao {
     @Query("DELETE FROM ${ClipboardEntity.TABLE_NAME} WHERE timestamp<:timestamp AND pinned=0")
     suspend fun deleteUnpinnedEarlierThan(timestamp: Long)
 
-    @Query("SELECT * FROM ${ClipboardEntity.TABLE_NAME} ORDER BY pinned DESC, sort_order DESC, timestamp DESC")
+    @Query(
+        """
+        SELECT * FROM ${ClipboardEntity.TABLE_NAME}
+        ORDER BY pinned DESC, CASE WHEN pinned = 1 THEN sort_order ELSE 0 END DESC, timestamp DESC
+        """,
+    )
     fun all(): PagingSource<Int, ClipboardEntity>
 
     @Query(
         """
         SELECT * FROM ${ClipboardEntity.TABLE_NAME}
         WHERE (:category = '' OR category = :category)
-        ORDER BY pinned DESC, sort_order DESC, timestamp DESC
+        ORDER BY pinned DESC, CASE WHEN pinned = 1 THEN sort_order ELSE 0 END DESC, timestamp DESC
         """,
     )
     fun allFlow(category: String = ""): Flow<List<ClipboardEntity>>
