@@ -22,6 +22,7 @@ import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.data.theme.model.LiquidKeyboard
+import com.osfans.trime.ime.core.InputView
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.dialog.EnabledSchemaPickerDialog
 import com.osfans.trime.ime.feedback.InputFeedbackManager
@@ -40,6 +41,7 @@ import com.osfans.trime.util.customFormatDateTime
 import com.osfans.trime.util.isAsciiPrintable
 import com.osfans.trime.util.toast
 import com.osfans.trime.voice.SherpaVoice
+import com.osfans.trime.voice.VoiceModelDialog
 import kotlinx.coroutines.launch
 import org.kodein.di.DI
 import org.kodein.di.DIAware
@@ -52,6 +54,7 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
 
     private val context: ContextThemeWrapper by instance()
     private val service: TrimeInputMethodService by instance()
+    private val inputView: InputView by instance()
     private val theme: Theme by instance()
     private val rime: RimeConnection by instance()
     private val navigator: InputNavigator by instance()
@@ -184,6 +187,7 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                     "liquid_keyboard" -> handleLiquidKeyboard(arg)
                     "menu_keyboard" -> navigator.open(InputRoute.Switches)
                     "clipboard_window" -> handleClipboardWindow(arg)
+                    "voice_model_dialog" -> VoiceModelDialog.show(context, inputView)
                     "set_color_scheme" -> handleColorScheme(arg)
                     "set_theme" -> handleTheme(arg)
                     "broadcast" -> service.sendBroadcast(Intent(arg))
