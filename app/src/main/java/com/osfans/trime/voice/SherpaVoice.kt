@@ -28,6 +28,7 @@ import com.k2fsa.sherpa.onnx.OnlineParaformerModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,11 +45,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Offline streaming voice input powered by sherpa-onnx (prebuilt libraries).
  *
- * Hold the voice key (long press on space) to keep listening; release to finish.
- * Started any other way (toolbar, tap-bound key) it is tap to start, tap again to stop.
- * Partial results are shown as composing text; finished sentences are committed.
- * Only the tap mode also ends by itself after a short natural pause; while the key is held
- * it keeps listening through pauses until the finger is lifted.
+ * Supports the bundled Paraformer model (`sherpa-paraformer-zh-en`) and an optional external
+ * X-ASR streaming transducer placed in `sherpa-x-asr-zh-en` under the app's external files dir.
+ * When `sherpa-x-asr-zh-en` contains encoder/decoder/joiner `.onnx` files and `tokens.txt`, it
+ * is used automatically (and skips separate punctuation because X-ASR emits punctuation/casing).
+ * Rename the folder (e.g. to `sherpa-x-asr-zh-en.off`) to switch back to Paraformer for comparison.
  */
 object SherpaVoice {
     private const val SAMPLE_RATE = 16000
@@ -60,10 +61,24 @@ object SherpaVoice {
     private const val IDLE_RELEASE_MS = 10 * 60_000L
     private const val PUNCT = "punct.int8.onnx"
     private const val MODEL_DIR_NAME = "sherpa-paraformer-zh-en"
+    private const val XASR_DIR_NAME = "sherpa-x-asr-zh-en"
     private const val ENCODER = "encoder.int8.onnx"
     private const val DECODER = "decoder.int8.onnx"
     private const val TOKENS = "tokens.txt"
     private val MODEL_FILES = listOf(ENCODER, DECODER, TOKENS)
+
+    private data class VoiceModel(
+        val name: String,
+        val dir: File,
+        val isTransducer: Boolean,
+        val encoder: File,
+        val decoder: File,
+        val joiner: File?,
+        val tokens: File,
+    ) {
+        val key: String
+            get() = "$name:${encoder.name}:${decoder.name}:${joiner?.name.orEmpty()}"
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -106,6 +121,10 @@ object SherpaVoice {
 
     @Volatile
     private var recognizer: OnlineRecognizer? = null
+
+    @Volatile
+    private var activeModelKey: String? = null
+
     private var punctuation: OfflinePunctuation? = null
 
     // How many voice keys are currently on screen. Themes that have none (voice started from the
@@ -143,8 +162,9 @@ object SherpaVoice {
     private fun punctuate(
         dir: File,
         text: String,
+        enabled: Boolean,
     ): String {
-        if (text.isBlank()) return text
+        if (!enabled || text.isBlank()) return text
         return runCatching {
             val p = getPunctuation(dir)
             p?.addPunctuation(text)?.trim()?.ifBlank { null } ?: text
@@ -192,6 +212,7 @@ object SherpaVoice {
                 synchronized(this) {
                     recognizer?.release()
                     recognizer = null
+                    activeModelKey = null
                     punctuation?.release()
                     punctuation = null
                 }
@@ -221,20 +242,29 @@ object SherpaVoice {
      */
     fun warmUp(context: Context) {
         if (!nativeOk || isListening || sessionStarting.get()) return
-        if (recognizer != null && punctuation != null) {
+        val app = context.applicationContext
+        val externalModel = findXAsrModel(app)
+        if (
+            recognizer != null &&
+            activeModelKey == (externalModel?.key ?: paraformerModel(modelDir(app)).key) &&
+            (externalModel != null || punctuation != null)
+        ) {
             mainHandler.removeCallbacks(releaseIdle)
             mainHandler.postDelayed(releaseIdle, IDLE_RELEASE_MS)
             return
         }
         if (!warming.compareAndSet(false, true)) return
-        val app = context.applicationContext
         mainHandler.removeCallbacks(releaseIdle)
         scope.launch(Dispatchers.IO) {
             try {
-                val dir = modelDir(app)
-                if (ensureInstalled(app, dir)) {
-                    getRecognizer(dir)
-                    getPunctuation(dir)
+                if (externalModel != null) {
+                    getRecognizer(externalModel)
+                } else {
+                    val dir = modelDir(app)
+                    if (ensureInstalled(app, dir)) {
+                        getRecognizer(paraformerModel(dir))
+                        getPunctuation(dir)
+                    }
                 }
             } catch (e: Throwable) {
                 Timber.w(e, "voice warm-up failed")
@@ -305,6 +335,40 @@ object SherpaVoice {
 
     private fun modelReady(dir: File): Boolean = MODEL_FILES.all { File(dir, it).let { file -> file.exists() && file.length() > 0 } }
 
+    private fun paraformerModel(dir: File): VoiceModel = VoiceModel(
+        name = MODEL_DIR_NAME,
+        dir = dir,
+        isTransducer = false,
+        encoder = File(dir, ENCODER),
+        decoder = File(dir, DECODER),
+        joiner = null,
+        tokens = File(dir, TOKENS),
+    )
+
+    private fun findXAsrModel(context: Context): VoiceModel? {
+        val base = context.getExternalFilesDir(null) ?: context.filesDir
+        val dir = File(base, XASR_DIR_NAME)
+        if (!dir.isDirectory) return null
+        val files = dir.listFiles()?.filter { it.isFile && it.length() > 0 }.orEmpty()
+        fun pick(prefix: String): File? = files
+            .filter { it.name.startsWith(prefix) && it.name.endsWith(".onnx") }
+            .sortedBy { if (it.name.contains("int8")) 0 else 1 }
+            .firstOrNull()
+        val encoder = pick("encoder") ?: return null
+        val decoder = pick("decoder") ?: return null
+        val joiner = pick("joiner") ?: return null
+        val tokens = files.firstOrNull { it.name == TOKENS } ?: return null
+        return VoiceModel(
+            name = XASR_DIR_NAME,
+            dir = dir,
+            isTransducer = true,
+            encoder = encoder,
+            decoder = decoder,
+            joiner = joiner,
+            tokens = tokens,
+        )
+    }
+
     private fun start(service: TrimeInputMethodService) {
         val context = service.applicationContext
         if (
@@ -318,9 +382,10 @@ object SherpaVoice {
             )
             return
         }
+        val externalModel = findXAsrModel(context)
         val dir = modelDir(context)
         val bundled = hasBundledModel(context)
-        if (!modelReady(dir) && !bundled) {
+        if (externalModel == null && !modelReady(dir) && !bundled) {
             toast(context, "语音模型缺失，请重新安装完整版 APK", Toast.LENGTH_LONG)
             return
         }
@@ -339,9 +404,17 @@ object SherpaVoice {
             scope.launch(Dispatchers.IO) {
                 try {
                     runCatching {
-                        if (!modelReady(dir)) toast(context, "首次使用，正在解压语音模型…")
-                        ensureInstalled(context, dir)
-                        runSession(service, dir)
+                        val activeModel =
+                            if (externalModel != null) {
+                                Timber.i("Using external sherpa model: %s (%s)", externalModel.name, externalModel.encoder.name)
+                                externalModel
+                            } else {
+                                if (!modelReady(dir)) toast(context, "首次使用，正在解压语音模型…")
+                                ensureInstalled(context, dir)
+                                Timber.i("Using bundled sherpa model: %s", MODEL_DIR_NAME)
+                                paraformerModel(dir)
+                            }
+                        runSession(service, activeModel)
                     }.onFailure {
                         Timber.e(it, "voice session failed")
                         showComposing(service, "")
@@ -362,23 +435,43 @@ object SherpaVoice {
         notifyStateChanged()
     }
 
-    private fun getRecognizer(dir: File): OnlineRecognizer = synchronized(this) {
+    private fun getRecognizer(model: VoiceModel): OnlineRecognizer = synchronized(this) {
+        if (recognizer != null && activeModelKey != model.key) {
+            recognizer?.release()
+            recognizer = null
+            activeModelKey = null
+        }
         recognizer ?: run {
-            val config =
-                OnlineRecognizerConfig(
-                    featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-                    modelConfig =
+            val modelConfig =
+                if (model.isTransducer && model.joiner != null) {
+                    OnlineModelConfig(
+                        transducer =
+                        OnlineTransducerModelConfig(
+                            encoder = model.encoder.absolutePath,
+                            decoder = model.decoder.absolutePath,
+                            joiner = model.joiner.absolutePath,
+                        ),
+                        tokens = model.tokens.absolutePath,
+                        numThreads = 4,
+                        provider = "cpu",
+                    )
+                } else {
                     OnlineModelConfig(
                         paraformer =
                         OnlineParaformerModelConfig(
-                            encoder = File(dir, ENCODER).absolutePath,
-                            decoder = File(dir, DECODER).absolutePath,
+                            encoder = model.encoder.absolutePath,
+                            decoder = model.decoder.absolutePath,
                         ),
-                        tokens = File(dir, TOKENS).absolutePath,
+                        tokens = model.tokens.absolutePath,
                         numThreads = 4,
                         provider = "cpu",
                         modelType = "paraformer",
-                    ),
+                    )
+                }
+            val config =
+                OnlineRecognizerConfig(
+                    featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
+                    modelConfig = modelConfig,
                     endpointConfig =
                     EndpointConfig(
                         rule1 = EndpointRule(false, 1.8f, 0.0f),
@@ -388,7 +481,10 @@ object SherpaVoice {
                     enableEndpoint = true,
                     decodingMethod = "greedy_search",
                 )
-            OnlineRecognizer(config = config).also { recognizer = it }
+            OnlineRecognizer(config = config).also {
+                recognizer = it
+                activeModelKey = model.key
+            }
         }
     }
 
@@ -443,11 +539,11 @@ object SherpaVoice {
     @android.annotation.SuppressLint("MissingPermission")
     private suspend fun runSession(
         service: TrimeInputMethodService,
-        dir: File,
+        model: VoiceModel,
     ) {
         val context = service.applicationContext
         // Already loaded when warmUp() ran in time; otherwise it loads while the microphone is open.
-        val loading = scope.async { getRecognizer(dir) }
+        val loading = scope.async { getRecognizer(model) }
         var createdStream: OnlineStream? = null
         var record: AudioRecord? = null
         var recordingStarted = false
@@ -487,7 +583,9 @@ object SherpaVoice {
             var lastShown = ""
             var lastCommitted = ""
             var held = ""
-            val punct = { raw: String -> punctuate(dir, raw) }
+            val punctDir = modelDir(context)
+            val usePunctuation = !model.isTransducer
+            val punct = { raw: String -> punctuate(punctDir, raw, usePunctuation) }
             var committedAny = false
             var heardSpeech = false
             var lastActivityAt = SystemClock.elapsedRealtime()
