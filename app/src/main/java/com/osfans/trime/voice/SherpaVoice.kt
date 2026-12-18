@@ -625,7 +625,7 @@ object SherpaVoice {
         if (recognizer != null && activeModelKey != model.key) {
             releaseOnlineLocked()
         }
-        recognizer ?: run {
+        return recognizer ?: run {
             val modelConfig =
                 if (model.isTransducer && model.joiner != null) {
                     OnlineModelConfig(
@@ -680,7 +680,7 @@ object SherpaVoice {
         if (offlineRecognizer != null && activeOfflineModelKey != model.key) {
             releaseOfflineLocked()
         }
-        offlineRecognizer ?: run {
+        return offlineRecognizer ?: run {
             val config =
                 OfflineRecognizerConfig(
                     featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
