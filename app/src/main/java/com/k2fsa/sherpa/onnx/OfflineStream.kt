@@ -6,21 +6,30 @@
 package com.k2fsa.sherpa.onnx
 
 class OfflineStream(
+    @Volatile
     var ptr: Long,
 ) {
+    private val lock = Any()
+
     fun acceptWaveform(
         samples: FloatArray,
         sampleRate: Int,
-    ) = acceptWaveform(ptr, samples, sampleRate)
-
-    protected fun finalize() {
-        if (ptr != 0L) {
-            delete(ptr)
-            ptr = 0L
-        }
+    ) = synchronized(lock) {
+        check(ptr != 0L) { "OfflineStream has already been released" }
+        acceptWaveform(ptr, samples, sampleRate)
     }
 
-    fun release() = finalize()
+    protected fun finalize() {
+        release()
+    }
+
+    fun release() = synchronized(lock) {
+        if (ptr != 0L) {
+            val handle = ptr
+            ptr = 0L
+            delete(handle)
+        }
+    }
 
     private external fun acceptWaveform(
         ptr: Long,
