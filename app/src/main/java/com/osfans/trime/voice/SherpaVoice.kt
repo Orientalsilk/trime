@@ -122,6 +122,11 @@ object SherpaVoice {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sessionStarting = AtomicBoolean(false)
+    private val modelLock = Any()
+    private val pendingReleaseAll = AtomicBoolean(false)
+    private val pendingReleaseOnline = AtomicBoolean(false)
+    private val pendingReleaseOffline = AtomicBoolean(false)
+    private val pendingReleasePunct = AtomicBoolean(false)
     private val stateListeners = CopyOnWriteArraySet<() -> Unit>()
 
     /** What the voice session is doing, for the on-key indicator. */
@@ -168,6 +173,59 @@ object SherpaVoice {
 
     fun getSelectedPrimaryModel(context: Context): PrimaryModel = PrimaryModel.fromId(prefs(context).getString(KEY_PRIMARY_MODEL, null))
 
+    private fun releaseOnlineLocked() {
+        runCatching { recognizer?.release() }
+        recognizer = null
+        activeModelKey = null
+    }
+
+    private fun releaseOfflineLocked() {
+        runCatching { offlineRecognizer?.release() }
+        offlineRecognizer = null
+        activeOfflineModelKey = null
+    }
+
+    private fun releasePunctLocked() {
+        runCatching { punctuation?.release() }
+        punctuation = null
+    }
+
+    private fun flushPendingReleasesLocked() {
+        if (pendingReleaseAll.getAndSet(false)) {
+            releaseOnlineLocked()
+            releaseOfflineLocked()
+            releasePunctLocked()
+            pendingReleaseOnline.set(false)
+            pendingReleaseOffline.set(false)
+            pendingReleasePunct.set(false)
+            return
+        }
+        if (pendingReleaseOnline.getAndSet(false)) releaseOnlineLocked()
+        if (pendingReleaseOffline.getAndSet(false)) releaseOfflineLocked()
+        if (pendingReleasePunct.getAndSet(false)) releasePunctLocked()
+    }
+
+    private fun requestRelease(
+        online: Boolean = false,
+        offline: Boolean = false,
+        punct: Boolean = false,
+        all: Boolean = false,
+    ) {
+        if (all) {
+            pendingReleaseAll.set(true)
+        } else {
+            if (online) pendingReleaseOnline.set(true)
+            if (offline) pendingReleaseOffline.set(true)
+            if (punct) pendingReleasePunct.set(true)
+        }
+        if (isListening || sessionStarting.get()) return
+        synchronized(modelLock) {
+            if (!isListening && !sessionStarting.get()) {
+                flushPendingReleasesLocked()
+            }
+        }
+    }
+
     fun setSelectedPrimaryModel(
         context: Context,
         model: PrimaryModel,
@@ -175,23 +233,10 @@ object SherpaVoice {
         val prev = getSelectedPrimaryModel(context)
         prefs(context).edit().putString(KEY_PRIMARY_MODEL, model.id).apply()
         if (prev != model) {
-            synchronized(this) {
-                if (model == PrimaryModel.SENSEVOICE) {
-                    recognizer?.release()
-                    recognizer = null
-                    activeModelKey = null
-                    punctuation?.release()
-                    punctuation = null
-                } else {
-                    recognizer?.release()
-                    recognizer = null
-                    activeModelKey = null
-                    if (!isSecondPassEnabled(context)) {
-                        offlineRecognizer?.release()
-                        offlineRecognizer = null
-                        activeOfflineModelKey = null
-                    }
-                }
+            if (model == PrimaryModel.SENSEVOICE) {
+                requestRelease(online = true, punct = true)
+            } else {
+                requestRelease(online = true, offline = !isSecondPassEnabled(context))
             }
         }
     }
@@ -204,11 +249,7 @@ object SherpaVoice {
     ) {
         prefs(context).edit().putBoolean(KEY_SECOND_PASS, enabled).apply()
         if (!enabled && getSelectedPrimaryModel(context) != PrimaryModel.SENSEVOICE) {
-            synchronized(this) {
-                offlineRecognizer?.release()
-                offlineRecognizer = null
-                activeOfflineModelKey = null
-            }
+            requestRelease(offline = true)
         }
     }
 
@@ -247,7 +288,7 @@ object SherpaVoice {
 
     private fun preview(held: String): String = if (held.isEmpty() && indicatorCount.get() == 0) "🎙 请说话…" else held
 
-    private fun getPunctuation(dir: File): OfflinePunctuation? = synchronized(this) {
+    private fun getPunctuationLocked(dir: File): OfflinePunctuation? =
         punctuation ?: File(dir, PUNCT)
             .takeIf { it.exists() && it.length() > 0 }
             ?.let {
@@ -262,6 +303,9 @@ object SherpaVoice {
                     ),
                 )
             }?.also { punctuation = it }
+
+    private fun getPunctuation(dir: File): OfflinePunctuation? = synchronized(modelLock) {
+        getPunctuationLocked(dir)
     }
 
     /** Add punctuation to a finished utterance; falls back to the raw text if the model is missing. */
@@ -272,8 +316,10 @@ object SherpaVoice {
     ): String {
         if (!enabled || text.isBlank()) return text
         return runCatching {
-            val p = getPunctuation(dir)
-            p?.addPunctuation(text)?.trim()?.ifBlank { null } ?: text
+            synchronized(modelLock) {
+                val p = getPunctuationLocked(dir)
+                p?.addPunctuation(text)?.trim()?.ifBlank { null } ?: text
+            }
         }.getOrElse {
             Timber.e(it, "punctuation failed")
             text
@@ -311,18 +357,7 @@ object SherpaVoice {
 
     private val releaseIdle =
         Runnable {
-            if (listenJob?.isActive != true) {
-                synchronized(this) {
-                    recognizer?.release()
-                    recognizer = null
-                    activeModelKey = null
-                    offlineRecognizer?.release()
-                    offlineRecognizer = null
-                    activeOfflineModelKey = null
-                    punctuation?.release()
-                    punctuation = null
-                }
-            }
+            requestRelease(all = true)
         }
 
     val isListening: Boolean
@@ -577,17 +612,18 @@ object SherpaVoice {
                     }
                 } finally {
                     sessionStarting.set(false)
+                    synchronized(modelLock) {
+                        flushPendingReleasesLocked()
+                    }
                     setPhase(Phase.IDLE)
                     mainHandler.postDelayed(releaseIdle, IDLE_RELEASE_MS)
                 }
             }
     }
 
-    private fun getRecognizer(model: VoiceModel): OnlineRecognizer = synchronized(this) {
+    private fun getRecognizerLocked(model: VoiceModel): OnlineRecognizer {
         if (recognizer != null && activeModelKey != model.key) {
-            recognizer?.release()
-            recognizer = null
-            activeModelKey = null
+            releaseOnlineLocked()
         }
         recognizer ?: run {
             val modelConfig =
@@ -636,11 +672,13 @@ object SherpaVoice {
         }
     }
 
-    private fun getOfflineRecognizer(model: OfflineVoiceModel): OfflineRecognizer = synchronized(this) {
+    private fun getRecognizer(model: VoiceModel): OnlineRecognizer = synchronized(modelLock) {
+        getRecognizerLocked(model)
+    }
+
+    private fun getOfflineRecognizerLocked(model: OfflineVoiceModel): OfflineRecognizer {
         if (offlineRecognizer != null && activeOfflineModelKey != model.key) {
-            offlineRecognizer?.release()
-            offlineRecognizer = null
-            activeOfflineModelKey = null
+            releaseOfflineLocked()
         }
         offlineRecognizer ?: run {
             val config =
@@ -667,23 +705,31 @@ object SherpaVoice {
         }
     }
 
+    private fun getOfflineRecognizer(model: OfflineVoiceModel): OfflineRecognizer = synchronized(modelLock) {
+        getOfflineRecognizerLocked(model)
+    }
+
     private fun decodeOfflineSamples(
         model: OfflineVoiceModel,
         samples: FloatArray,
     ): String {
         if (samples.size < SAMPLE_RATE / 5) return ""
-        var stream: OfflineStream? = null
         return try {
-            val rec = getOfflineRecognizer(model)
-            stream = rec.createStream()
-            stream.acceptWaveform(samples, SAMPLE_RATE)
-            rec.decode(stream)
-            rec.getResult(stream).text.trim()
+            synchronized(modelLock) {
+                var stream: OfflineStream? = null
+                try {
+                    val rec = getOfflineRecognizerLocked(model)
+                    stream = rec.createStream()
+                    stream.acceptWaveform(samples, SAMPLE_RATE)
+                    rec.decode(stream)
+                    rec.getResult(stream).text.trim()
+                } finally {
+                    runCatching { stream?.release() }
+                }
+            }
         } catch (e: Throwable) {
             Timber.e(e, "offline SenseVoice decode failed")
             ""
-        } finally {
-            runCatching { stream?.release() }
         }
     }
 
@@ -845,7 +891,6 @@ object SherpaVoice {
     ) {
         val context = service.applicationContext
         val loading = scope.async { getRecognizer(model) }
-        val offlineLoading = secondPassModel?.let { scope.async { runCatching { getOfflineRecognizer(it) } } }
         var createdStream: OnlineStream? = null
         var record: AudioRecord? = null
         var recordingStarted = false
@@ -936,12 +981,16 @@ object SherpaVoice {
                 bufferUtterance(samples)
             }
             val rec = loading.await()
-            val stream = rec.createStream().also { createdStream = it }
-            for (chunk in pending) stream.acceptWaveform(chunk, SAMPLE_RATE)
-            pending.clear()
-            while (rec.isReady(stream)) {
-                rec.decode(stream)
-            }
+            val stream =
+                synchronized(modelLock) {
+                    rec.createStream().also { createdStream = it }.also { s ->
+                        for (chunk in pending) s.acceptWaveform(chunk, SAMPLE_RATE)
+                        pending.clear()
+                        while (rec.isReady(s)) {
+                            rec.decode(s)
+                        }
+                    }
+                }
             lastActivityAt = SystemClock.elapsedRealtime()
 
             while (
@@ -962,16 +1011,17 @@ object SherpaVoice {
                 val samples = FloatArray(n) { buffer[it] / 32768f }
                 updateLevel(samples, n)
                 bufferUtterance(samples)
-                stream.acceptWaveform(samples, SAMPLE_RATE)
-                while (rec.isReady(stream)) {
-                    rec.decode(stream)
-                }
-
-                val text = rec.getResult(stream).text.trim()
-                if (rec.isEndpoint(stream)) {
+                val (text, isEndpoint) =
+                    synchronized(modelLock) {
+                        stream.acceptWaveform(samples, SAMPLE_RATE)
+                        while (rec.isReady(stream)) {
+                            rec.decode(stream)
+                        }
+                        rec.getResult(stream).text.trim() to rec.isEndpoint(stream)
+                    }
+                if (isEndpoint) {
                     if (text.isNotBlank()) {
                         if (secondPassModel != null) {
-                            offlineLoading?.await()
                             val refined = refineWithSecondPass(text)
                             val toCommit = if (refined != text) refined else punct(text)
                             commit(service, withOptionalSpace(lastCommitted, toCommit))
@@ -993,7 +1043,9 @@ object SherpaVoice {
                     }
                     resetUtteranceBuffer()
                     lastShown = ""
-                    rec.reset(stream)
+                    synchronized(modelLock) {
+                        rec.reset(stream)
+                    }
                     showComposing(service, preview(held))
                 } else if (text != lastShown) {
                     lastShown = text
@@ -1025,14 +1077,16 @@ object SherpaVoice {
             }
 
             setPhase(Phase.FINISHING, correcting = secondPassModel != null)
-            stream.acceptWaveform(FloatArray(SAMPLE_RATE / 2), SAMPLE_RATE)
-            stream.inputFinished()
-            while (rec.isReady(stream)) {
-                rec.decode(stream)
-            }
-            val finalText = rec.getResult(stream).text.trim().ifBlank { lastShown.trim() }
+            val finalText =
+                synchronized(modelLock) {
+                    stream.acceptWaveform(FloatArray(SAMPLE_RATE / 2), SAMPLE_RATE)
+                    stream.inputFinished()
+                    while (rec.isReady(stream)) {
+                        rec.decode(stream)
+                    }
+                    rec.getResult(stream).text.trim().ifBlank { lastShown.trim() }
+                }
             if (secondPassModel != null && (finalText.isNotBlank() || utteranceSamples >= SAMPLE_RATE / 5)) {
-                offlineLoading?.await()
                 val refined = refineWithSecondPass(finalText)
                 val toCommit = if (refined != finalText) refined else punct(finalText)
                 if (toCommit.isNotBlank()) {
@@ -1068,7 +1122,10 @@ object SherpaVoice {
                 if (recordingStarted) runCatching { it.stop() }
                 runCatching { it.release() }
             }
-            runCatching { createdStream?.release() }
+            synchronized(modelLock) {
+                runCatching { createdStream?.release() }
+                createdStream = null
+            }
         }
     }
 
