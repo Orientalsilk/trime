@@ -1,42 +1,37 @@
-/*
- * SPDX-FileCopyrightText: 2024 - 2026 k2-fsa / Rime community
- * SPDX-License-Identifier: Apache-2.0
- */
-
 package com.k2fsa.sherpa.onnx
 
-class OfflineStream(
-    @Volatile
-    var ptr: Long,
-) {
-    private val lock = Any()
-
-    fun acceptWaveform(
-        samples: FloatArray,
-        sampleRate: Int,
-    ) = synchronized(lock) {
-        check(ptr != 0L) { "OfflineStream has already been released" }
-        acceptWaveform(ptr, samples, sampleRate)
+class OfflineStream(var ptr: Long) {
+    init {
+        require(ptr != 0L) { "Failed to create native OfflineStream" }
     }
+
+    fun acceptWaveform(samples: FloatArray, sampleRate: Int) =
+        acceptWaveform(ptr, samples, sampleRate)
+
+    fun setOption(key: String, value: String) = setOption(ptr, key, value)
+
+    fun getOption(key: String): String = getOption(ptr, key)
 
     protected fun finalize() {
-        release()
-    }
-
-    fun release() = synchronized(lock) {
         if (ptr != 0L) {
-            val handle = ptr
-            ptr = 0L
-            delete(handle)
+            delete(ptr)
+            ptr = 0
         }
     }
 
-    private external fun acceptWaveform(
-        ptr: Long,
-        samples: FloatArray,
-        sampleRate: Int,
-    )
+    fun release() = finalize()
 
+    fun use(block: (OfflineStream) -> Unit) {
+        try {
+            block(this)
+        } finally {
+            release()
+        }
+    }
+
+    private external fun acceptWaveform(ptr: Long, samples: FloatArray, sampleRate: Int)
+    private external fun setOption(ptr: Long, key: String, value: String)
+    private external fun getOption(ptr: Long, key: String): String
     private external fun delete(ptr: Long)
 
     companion object {
