@@ -80,7 +80,7 @@ class VoiceBarOverlay(
         canvas.drawRoundRect(inset * 2, inset, w - inset * 2, h - inset, radius, radius, fill)
 
         val t = (SystemClock.uptimeMillis() % 1_600L) / 1_600f
-        if (state == SherpaVoice.Phase.LISTENING) {
+        if (state == SherpaVoice.Phase.LISTENING && !SherpaVoice.isCorrecting) {
             val barW = dp(2f)
             val gap = dp(3f)
             val usable = w * 0.44f
@@ -105,10 +105,15 @@ class VoiceBarOverlay(
         } else {
             text.textSize = sp(14f)
             val fm = text.fontMetrics
-            val label = if (state == SherpaVoice.Phase.PREPARING) "准备中…" else "识别中…"
+            val label =
+                when {
+                    SherpaVoice.isCorrecting -> "矫正中…"
+                    state == SherpaVoice.Phase.PREPARING -> "准备中…"
+                    else -> "识别中…"
+                }
             canvas.drawText(label, w / 2f, h / 2f - (fm.ascent + fm.descent) / 2f, text)
         }
-        if (state == SherpaVoice.Phase.LISTENING) {
+        if (state == SherpaVoice.Phase.LISTENING && !SherpaVoice.isCorrecting) {
             postInvalidateDelayed(50L)
         }
     }
