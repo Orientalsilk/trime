@@ -175,17 +175,26 @@ object SherpaVoice {
         val prev = getSelectedPrimaryModel(context)
         prefs(context).edit().putString(KEY_PRIMARY_MODEL, model.id).apply()
         if (prev != model) {
-            synchronized(this) {
-                recognizer?.release()
-                recognizer = null
-                activeModelKey = null
-                if (model != PrimaryModel.SENSEVOICE && !isSecondPassEnabled(context)) {
-                    offlineRecognizer?.release()
-                    offlineRecognizer = null
-                    activeOfflineModelKey = null
+            val dropOffline = model != PrimaryModel.SENSEVOICE && !isSecondPassEnabled(context)
+            scope.launch(Dispatchers.IO) {
+                val oldRec: OnlineRecognizer?
+                val oldOff: OfflineRecognizer?
+                synchronized(modelLock) {
+                    oldRec = recognizer
+                    recognizer = null
+                    activeModelKey = null
+                    if (dropOffline) {
+                        oldOff = offlineRecognizer
+                        offlineRecognizer = null
+                        activeOfflineModelKey = null
+                    } else {
+                        oldOff = null
+                    }
                 }
+                runCatching { oldRec?.release() }
+                runCatching { oldOff?.release() }
+                warmUp(context)
             }
-            warmUp(context)
         }
     }
 
@@ -197,10 +206,14 @@ object SherpaVoice {
     ) {
         prefs(context).edit().putBoolean(KEY_SECOND_PASS, enabled).apply()
         if (!enabled && getSelectedPrimaryModel(context) != PrimaryModel.SENSEVOICE) {
-            synchronized(this) {
-                offlineRecognizer?.release()
-                offlineRecognizer = null
-                activeOfflineModelKey = null
+            scope.launch(Dispatchers.IO) {
+                val oldOff: OfflineRecognizer?
+                synchronized(modelLock) {
+                    oldOff = offlineRecognizer
+                    offlineRecognizer = null
+                    activeOfflineModelKey = null
+                }
+                runCatching { oldOff?.release() }
             }
         } else if (enabled) {
             warmUp(context)
@@ -242,7 +255,7 @@ object SherpaVoice {
 
     private fun preview(held: String): String = if (held.isEmpty() && indicatorCount.get() == 0) "🎙 请说话…" else held
 
-    private fun getPunctuation(dir: File): OfflinePunctuation? = synchronized(this) {
+    private fun getPunctuation(dir: File): OfflinePunctuation? = synchronized(modelLock) {
         punctuation ?: File(dir, PUNCT)
             .takeIf { it.exists() && it.length() > 0 }
             ?.let {
@@ -319,17 +332,25 @@ object SherpaVoice {
 
     private val releaseIdle =
         Runnable {
-            if (listenJob?.isActive != true) {
-                synchronized(this) {
-                    recognizer?.release()
+            if (listenJob?.isActive == true || sessionStarting.get()) return@Runnable
+            scope.launch(Dispatchers.IO) {
+                if (listenJob?.isActive == true || sessionStarting.get()) return@launch
+                val oldRec: OnlineRecognizer?
+                val oldOff: OfflineRecognizer?
+                val oldPunct: OfflinePunctuation?
+                synchronized(modelLock) {
+                    oldRec = recognizer
                     recognizer = null
                     activeModelKey = null
-                    offlineRecognizer?.release()
+                    oldOff = offlineRecognizer
                     offlineRecognizer = null
                     activeOfflineModelKey = null
-                    punctuation?.release()
+                    oldPunct = punctuation
                     punctuation = null
                 }
+                runCatching { oldRec?.release() }
+                runCatching { oldOff?.release() }
+                runCatching { oldPunct?.release() }
             }
         }
 
@@ -337,6 +358,7 @@ object SherpaVoice {
         get() = listenJob?.isActive == true
 
     private val installLock = Any()
+    private val modelLock = Any()
     private val warming = AtomicBoolean(false)
 
     /** Unpacks the bundled model on first use; safe to call from several threads at once. */
@@ -594,7 +616,7 @@ object SherpaVoice {
             }
     }
 
-    private fun getRecognizer(model: VoiceModel): OnlineRecognizer = synchronized(this) {
+    private fun getRecognizer(model: VoiceModel): OnlineRecognizer = synchronized(modelLock) {
         if (recognizer != null && activeModelKey != model.key) {
             recognizer?.release()
             recognizer = null
@@ -647,7 +669,7 @@ object SherpaVoice {
         }
     }
 
-    private fun getOfflineRecognizer(model: OfflineVoiceModel): OfflineRecognizer = synchronized(this) {
+    private fun getOfflineRecognizer(model: OfflineVoiceModel): OfflineRecognizer = synchronized(modelLock) {
         if (offlineRecognizer != null && activeOfflineModelKey != model.key) {
             offlineRecognizer?.release()
             offlineRecognizer = null
