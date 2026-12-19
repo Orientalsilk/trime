@@ -178,6 +178,7 @@ dependencies {
     implementation(libs.splitties.views.recyclerview)
     implementation(libs.aboutlibraries.core)
     implementation(libs.iconics.core)
+    implementation("com.google.mlkit:digital-ink-recognition:19.0.0")
     implementation(libs.community.material.typeface) {
         artifact { type = "aar" }
     }
