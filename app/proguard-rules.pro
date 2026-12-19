@@ -40,3 +40,7 @@
 
 -keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
 -keep class com.google.mlkit.common.internal.MlKitComponentDiscoveryService { *; }
+
+-keep class com.google.android.gms.internal.mlkit_vision_digital_ink.** { *; }
+-keep class com.google.android.gms.internal.mlkit_common.** { *; }
+-keep class com.google.android.gms.internal.mlkit_common_internal.** { *; }
