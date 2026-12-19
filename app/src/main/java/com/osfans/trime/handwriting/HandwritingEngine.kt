@@ -1,4 +1,4 @@
-/*
+﻿/*
  * SPDX-FileCopyrightText: 2026 Rime community
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -7,8 +7,8 @@ package com.osfans.trime.handwriting
 
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
-import com.google.mlkit.vision.digitalink.common.RecognitionContext
-import com.google.mlkit.vision.digitalink.common.WritingArea
+import com.google.mlkit.vision.digitalink.recognition.RecognitionContext
+import com.google.mlkit.vision.digitalink.recognition.WritingArea
 import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognition
 import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognitionModel
 import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognitionModelIdentifier
@@ -45,7 +45,7 @@ object HandwritingEngine {
     ) {
         val targetModel =
             model ?: run {
-                onError("当前设备不支持中文手写模型")
+                onError("褰撳墠璁惧涓嶆敮鎸佷腑鏂囨墜鍐欐ā鍨?)
                 return
             }
         modelManager
@@ -61,12 +61,12 @@ object HandwritingEngine {
                         .addOnSuccessListener { onReady() }
                         .addOnFailureListener { e ->
                             Timber.e(e, "ML Kit handwriting model download failed")
-                            onError("手写模型下载失败：${e.localizedMessage ?: "请检查网络"}")
+                            onError("鎵嬪啓妯″瀷涓嬭浇澶辫触锛?{e.localizedMessage ?: "璇锋鏌ョ綉缁?}")
                         }
                 }
             }.addOnFailureListener { e ->
                 Timber.e(e, "Failed to check ML Kit handwriting model status")
-                onError("检查手写模型状态失败")
+                onError("妫€鏌ユ墜鍐欐ā鍨嬬姸鎬佸け璐?)
             }
     }
 
@@ -91,7 +91,7 @@ object HandwritingEngine {
         }
         val client =
             getRecognizer() ?: run {
-                onError("手写识别器未初始化")
+                onError("鎵嬪啓璇嗗埆鍣ㄦ湭鍒濆鍖?)
                 return
             }
         val context =
@@ -111,7 +111,7 @@ object HandwritingEngine {
                 onResult(candidates)
             }.addOnFailureListener { e ->
                 Timber.e(e, "ML Kit handwriting recognition failed")
-                onError("识别失败：${e.localizedMessage ?: "请重试"}")
+                onError("璇嗗埆澶辫触锛?{e.localizedMessage ?: "璇烽噸璇?}")
             }
     }
 
