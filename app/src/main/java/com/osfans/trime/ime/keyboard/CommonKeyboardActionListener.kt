@@ -41,6 +41,7 @@ import com.osfans.trime.util.customFormatDateTime
 import com.osfans.trime.util.isAsciiPrintable
 import com.osfans.trime.util.toast
 import com.osfans.trime.voice.SherpaVoice
+import com.osfans.trime.handwriting.HandwritingPanelDialog
 import com.osfans.trime.voice.VoiceModelDialog
 import kotlinx.coroutines.launch
 import org.kodein.di.DI
@@ -188,6 +189,7 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                     "menu_keyboard" -> navigator.open(InputRoute.Switches)
                     "clipboard_window" -> handleClipboardWindow(arg)
                     "voice_model_dialog" -> VoiceModelDialog.show(context, inputView)
+                    "handwriting_panel" -> HandwritingPanelDialog.show(context, inputView, service)
                     "set_color_scheme" -> handleColorScheme(arg)
                     "set_theme" -> handleTheme(arg)
                     "broadcast" -> service.sendBroadcast(Intent(arg))
