@@ -119,10 +119,11 @@ object HandwritingEngine {
         val context =
             RecognitionContext
                 .builder()
+                .setPreContext("")
                 .setWritingArea(WritingArea(width, height))
                 .build()
-        client
-            .recognize(ink, context)
+        runCatching {
+            client.recognize(ink, context)
             .addOnSuccessListener { result ->
                 val candidates =
                     result.candidates
@@ -135,6 +136,10 @@ object HandwritingEngine {
                 Timber.e(e, "ML Kit handwriting recognition failed")
                 onError("识别失败：${e.localizedMessage ?: "请重试"}")
             }
+        }.onFailure { e ->
+            Timber.e(e, "ML Kit recognize invocation failed")
+            onError("识别失败：${e.javaClass.simpleName}: ${e.message ?: "请重试"}")
+        }
     }
 
     fun release() {

@@ -21,6 +21,7 @@ import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.ThemeManager
+import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.data.theme.model.LiquidKeyboard
 import com.osfans.trime.ime.core.InputView
 import com.osfans.trime.ime.core.TrimeInputMethodService
@@ -57,6 +58,7 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
     private val service: TrimeInputMethodService by instance()
     private val inputView: InputView by instance()
     private val theme: Theme by instance()
+    private val scope: ThemeScope by instance()
     private val rime: RimeConnection by instance()
     private val navigator: InputNavigator by instance()
     private val keyboardPage: KeyboardPage by instance()
@@ -189,7 +191,15 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                     "menu_keyboard" -> navigator.open(InputRoute.Switches)
                     "clipboard_window" -> handleClipboardWindow(arg)
                     "voice_model_dialog" -> VoiceModelDialog.show(context, inputView)
-                    "handwriting_panel" -> HandwritingPanelDialog.show(context, inputView, service)
+                    "handwriting_panel" -> HandwritingPanelDialog.show(
+                        context = context,
+                        anchorView = inputView,
+                        service = service,
+                        textColor = scope.colors.keyTextColor,
+                        symbolColor = scope.colors.keySymbolColor,
+                        accentBgColor = scope.colors.hilitedCandidateBackColor,
+                        accentTextColor = scope.colors.hilitedCandidateTextColor,
+                    )
                     "set_color_scheme" -> handleColorScheme(arg)
                     "set_theme" -> handleTheme(arg)
                     "broadcast" -> service.sendBroadcast(Intent(arg))

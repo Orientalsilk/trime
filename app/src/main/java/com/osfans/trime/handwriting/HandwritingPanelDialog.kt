@@ -8,6 +8,8 @@ package com.osfans.trime.handwriting
 import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -16,12 +18,13 @@ import android.widget.Button
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import splitties.dimensions.dp
 
 /**
- * In-keyboard handwriting panel attached to the IME window token.
- * Downloads the ML Kit `zh-Hani-CN` model on first open and runs offline thereafter.
+ * In-keyboard handwriting panel docked at the bottom over the keyboard area so the input box
+ * stays visible. Adapts automatically to the active Trime theme's text/symbol/accent colors.
  */
 object HandwritingPanelDialog {
     @Volatile
@@ -31,22 +34,45 @@ object HandwritingPanelDialog {
         context: Context,
         anchorView: View,
         service: TrimeInputMethodService,
+        textColor: Int = Color.parseColor("#222222"),
+        symbolColor: Int = Color.parseColor("#666666"),
+        accentBgColor: Int = Color.parseColor("#2B70EE"),
+        accentTextColor: Int = Color.WHITE,
     ) {
         val windowToken = anchorView.windowToken ?: return
         activeDialog?.dismiss()
 
+        val resolvedText = if (Color.alpha(textColor) > 0) textColor else Color.parseColor("#222222")
+        val resolvedSymbol = if (Color.alpha(symbolColor) > 0) symbolColor else resolvedText
+        val isDarkTheme = ColorUtils.calculateLuminance(resolvedText) > 0.45
+
+        val panelBg = if (isDarkTheme) Color.parseColor("#1E2024") else Color.parseColor("#ECEFF1")
+        val canvasBg = if (isDarkTheme) Color.parseColor("#2A2D32") else Color.WHITE
+        val buttonBg = if (isDarkTheme) Color.parseColor("#353940") else Color.parseColor("#DCE0E5")
+        val resolvedAccentBg = if (Color.alpha(accentBgColor) > 0) accentBgColor else buttonBg
+        val resolvedAccentText = if (Color.alpha(accentTextColor) > 0) accentTextColor else resolvedText
+
+        fun roundedBg(
+            color: Int,
+            radiusDp: Float = 8f,
+        ): GradientDrawable = GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = context.dp(radiusDp)
+        }
+
         val root =
             LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(8))
+                setBackgroundColor(panelBg)
+                setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(8))
             }
 
         val statusView =
             TextView(context).apply {
                 text = "正在检查中文手写模型…"
-                textSize = 12f
-                alpha = 0.78f
-                setPadding(context.dp(4), 0, context.dp(4), context.dp(6))
+                textSize = 11.5f
+                setTextColor(resolvedSymbol)
+                setPadding(context.dp(4), 0, context.dp(4), context.dp(4))
             }
         root.addView(statusView)
 
@@ -64,41 +90,56 @@ object HandwritingPanelDialog {
             candidateScroll,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                context.dp(44),
+                context.dp(40),
             ),
         )
 
         val canvasView =
             HandwritingCanvasView(context).apply {
-                applyColors(Color.parseColor("#222222"), Color.parseColor("#F3F4F6"))
+                background = roundedBg(canvasBg, 10f)
+                applyColors(resolvedText, Color.TRANSPARENT)
+                background = roundedBg(canvasBg, 10f)
             }
         root.addView(
             canvasView,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                context.dp(220),
+                context.dp(180),
             ).apply {
-                topMargin = context.dp(6)
-                bottomMargin = context.dp(8)
+                topMargin = context.dp(4)
+                bottomMargin = context.dp(6)
             },
         )
 
         fun renderCandidates(candidates: List<String>) {
             candidateRow.removeAllViews()
-            for (word in candidates) {
+            candidates.forEachIndexed { idx, word ->
+                val isFirst = idx == 0
                 val btn =
                     Button(context).apply {
                         text = word
                         isAllCaps = false
                         textSize = 16f
-                        minWidth = context.dp(48)
+                        minWidth = context.dp(46)
+                        minHeight = 0
+                        minimumHeight = 0
+                        setPadding(context.dp(12), context.dp(4), context.dp(12), context.dp(4))
+                        setTextColor(if (isFirst) resolvedAccentText else resolvedText)
+                        background = roundedBg(if (isFirst) resolvedAccentBg else buttonBg, 8f)
                         setOnClickListener {
                             service.currentInputConnection?.commitText(word, 1)
                             canvasView.clear()
                             candidateRow.removeAllViews()
                         }
                     }
-                candidateRow.addView(btn)
+                val lp =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        context.dp(34),
+                    ).apply {
+                        rightMargin = context.dp(6)
+                    }
+                candidateRow.addView(btn, lp)
             }
         }
 
@@ -129,21 +170,33 @@ object HandwritingPanelDialog {
             onClick: () -> Unit,
         ): Button = Button(context).apply {
             text = label
+            textSize = 13f
+            minHeight = 0
+            minimumHeight = 0
+            setTextColor(resolvedText)
+            background = roundedBg(buttonBg, 8f)
             setOnClickListener { onClick() }
         }
 
         val dialogRef = arrayOfNulls<AlertDialog>(1)
+        val btnParams =
+            LinearLayout.LayoutParams(0, context.dp(36), 1f).apply {
+                marginStart = context.dp(4)
+                marginEnd = context.dp(4)
+            }
         actionBar.addView(
             makeAction("清空") {
                 canvasView.clear()
                 candidateRow.removeAllViews()
             },
+            LinearLayout.LayoutParams(btnParams),
         )
         actionBar.addView(
             makeAction("撤销") {
                 canvasView.undo()
                 if (!canvasView.hasStrokes()) candidateRow.removeAllViews()
             },
+            LinearLayout.LayoutParams(btnParams),
         )
         actionBar.addView(
             makeAction("退格") {
@@ -152,26 +205,34 @@ object HandwritingPanelDialog {
                     ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
                 }
             },
+            LinearLayout.LayoutParams(btnParams),
         )
         actionBar.addView(
             makeAction("关闭") { dialogRef[0]?.dismiss() },
+            LinearLayout.LayoutParams(btnParams),
         )
         root.addView(actionBar)
 
         val dialog =
             AlertDialog
                 .Builder(context)
-                .setTitle("手写输入")
                 .setView(root)
                 .create()
         dialogRef[0] = dialog
 
         dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(panelBg))
             attributes =
                 attributes.apply {
                     token = windowToken
                     type = WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG
+                    gravity = Gravity.BOTTOM
+                    width = WindowManager.LayoutParams.MATCH_PARENT
+                    height = WindowManager.LayoutParams.WRAP_CONTENT
+                    dimAmount = 0f
+                    y = 0
                 }
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
         }
         dialog.setOnDismissListener {
