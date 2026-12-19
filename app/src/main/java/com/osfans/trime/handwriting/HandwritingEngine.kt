@@ -39,8 +39,8 @@ object HandwritingEngine {
     private var recognizer: DigitalInkRecognizer? = null
 
     private fun getModelManager(context: Context): RemoteModelManager? = runCatching {
-        MlKitContext.initializeIfNeeded(context.applicationContext)
-        RemoteModelManager.getInstance()
+        val ctx = MlKitContext.initializeIfNeeded(context.applicationContext)
+        ctx.get(RemoteModelManager::class.java) ?: RemoteModelManager.getInstance()
     }.onFailure {
         Timber.e(it, "Failed to initialize ML Kit RemoteModelManager")
     }.getOrNull()
@@ -84,7 +84,7 @@ object HandwritingEngine {
                 }
         }.onFailure { e ->
             Timber.e(e, "ML Kit modelManager call failed")
-            onError("手写模型组件不可用：${e.localizedMessage ?: "未知错误"}")
+            onError("手写模型组件不可用：${e.javaClass.simpleName}: ${e.message ?: "RemoteModelManager 为空"}")
         }
     }
 

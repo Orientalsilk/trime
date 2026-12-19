@@ -37,3 +37,6 @@
 -keep class com.google.mlkit.** { *; }
 -keep class com.google.firebase.components.** { *; }
 -keep interface com.google.firebase.components.ComponentRegistrar
+
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+-keep class com.google.mlkit.common.internal.MlKitComponentDiscoveryService { *; }
