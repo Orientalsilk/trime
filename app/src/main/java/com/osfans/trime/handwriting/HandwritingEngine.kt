@@ -5,8 +5,10 @@
 
 package com.osfans.trime.handwriting
 
+import android.content.Context
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
+import com.google.mlkit.common.sdkinternal.MlKitContext
 import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognition
 import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognitionModel
 import com.google.mlkit.vision.digitalink.recognition.DigitalInkRecognitionModelIdentifier
@@ -24,8 +26,6 @@ import timber.log.Timber
 object HandwritingEngine {
     private const val DEFAULT_LANG_TAG = "zh-Hani-CN"
 
-    private val modelManager: RemoteModelManager by lazy { RemoteModelManager.getInstance() }
-
     private val model: DigitalInkRecognitionModel? by lazy {
         runCatching {
             val id = DigitalInkRecognitionModelIdentifier.fromLanguageTag(DEFAULT_LANG_TAG)
@@ -38,43 +38,65 @@ object HandwritingEngine {
     @Volatile
     private var recognizer: DigitalInkRecognizer? = null
 
+    private fun getModelManager(context: Context): RemoteModelManager? = runCatching {
+        MlKitContext.initializeIfNeeded(context.applicationContext)
+        RemoteModelManager.getInstance()
+    }.onFailure {
+        Timber.e(it, "Failed to initialize ML Kit RemoteModelManager")
+    }.getOrNull()
+
     fun ensureModelReady(
+        context: Context,
         onReady: () -> Unit,
         onDownloading: () -> Unit,
         onError: (String) -> Unit,
     ) {
+        val modelManager =
+            getModelManager(context) ?: run {
+                onError("ML Kit 初始化失败，请检查 Release 混淆规则")
+                return
+            }
         val targetModel =
             model ?: run {
                 onError("当前设备不支持中文手写模型")
                 return
             }
-        modelManager
-            .isModelDownloaded(targetModel)
-            .addOnSuccessListener { downloaded ->
-                if (downloaded) {
-                    onReady()
-                } else {
-                    onDownloading()
-                    val conditions = DownloadConditions.Builder().build()
-                    modelManager
-                        .download(targetModel, conditions)
-                        .addOnSuccessListener { onReady() }
-                        .addOnFailureListener { e ->
-                            Timber.e(e, "ML Kit handwriting model download failed")
-                            onError("手写模型下载失败：${e.localizedMessage ?: "请检查网络"}")
-                        }
+        runCatching {
+            modelManager
+                .isModelDownloaded(targetModel)
+                .addOnSuccessListener { downloaded ->
+                    if (downloaded) {
+                        onReady()
+                    } else {
+                        onDownloading()
+                        val conditions = DownloadConditions.Builder().build()
+                        modelManager
+                            .download(targetModel, conditions)
+                            .addOnSuccessListener { onReady() }
+                            .addOnFailureListener { e ->
+                                Timber.e(e, "ML Kit handwriting model download failed")
+                                onError("手写模型下载失败：${e.localizedMessage ?: "请检查网络"}")
+                            }
+                    }
+                }.addOnFailureListener { e ->
+                    Timber.e(e, "Failed to check ML Kit handwriting model status")
+                    onError("检查手写模型状态失败")
                 }
-            }.addOnFailureListener { e ->
-                Timber.e(e, "Failed to check ML Kit handwriting model status")
-                onError("检查手写模型状态失败")
-            }
+        }.onFailure { e ->
+            Timber.e(e, "ML Kit modelManager call failed")
+            onError("手写模型组件不可用：${e.localizedMessage ?: "未知错误"}")
+        }
     }
 
     private fun getRecognizer(): DigitalInkRecognizer? {
         val targetModel = model ?: return null
-        return recognizer ?: DigitalInkRecognition
-            .getClient(DigitalInkRecognizerOptions.builder(targetModel).build())
-            .also { recognizer = it }
+        return recognizer ?: runCatching {
+            DigitalInkRecognition
+                .getClient(DigitalInkRecognizerOptions.builder(targetModel).build())
+                .also { recognizer = it }
+        }.onFailure {
+            Timber.e(it, "Failed to create ML Kit DigitalInkRecognizer")
+        }.getOrNull()
     }
 
     fun recognize(

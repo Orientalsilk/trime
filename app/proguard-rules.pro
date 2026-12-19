@@ -32,3 +32,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Keep ML Kit Digital Ink Recognition & component discovery
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.firebase.components.** { *; }
+-keep interface com.google.firebase.components.ComponentRegistrar

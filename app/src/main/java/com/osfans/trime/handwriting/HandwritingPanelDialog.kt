@@ -181,6 +181,7 @@ object HandwritingPanelDialog {
         dialog.show()
 
         HandwritingEngine.ensureModelReady(
+            context = context,
             onReady = {
                 modelReady = true
                 statusView.text = "请在下方区域书写，停顿 0.5 秒自动识别"
