@@ -129,7 +129,7 @@ object VoiceModelDownloader {
                                 postMain {
                                     onProgress(
                                         pct,
-                                        "正在下载 $pct%（%.1f / %.1f MB）".format(mb, totalMb),
+                                        "正在下载 $pct%%（%.1f / %.1f MB）".format(mb, totalMb),
                                     )
                                 }
                             } else {
