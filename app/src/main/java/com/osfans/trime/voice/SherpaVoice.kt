@@ -66,7 +66,7 @@ object SherpaVoice {
     private const val AUTO_STOP_NO_SPEECH_MS = 12_000L
     private const val MAX_SECONDS = 300
     private const val MAX_SECOND_PASS_SAMPLES = SAMPLE_RATE * 60
-    private const val IDLE_RELEASE_MS = 10 * 60_000L
+    private const val IDLE_RELEASE_MS = 30 * 60_000L
 
     private const val PREFS_NAME = "trime_voice_prefs"
     private const val KEY_PRIMARY_MODEL = "primary_model"
@@ -633,7 +633,7 @@ object SherpaVoice {
                             joiner = model.joiner.absolutePath,
                         ),
                         tokens = model.tokens.absolutePath,
-                        numThreads = 4,
+                        numThreads = 2,
                         provider = "cpu",
                     )
                 } else {
@@ -644,7 +644,7 @@ object SherpaVoice {
                             decoder = model.decoder.absolutePath,
                         ),
                         tokens = model.tokens.absolutePath,
-                        numThreads = 4,
+                        numThreads = 2,
                         provider = "cpu",
                         modelType = "paraformer",
                     )
@@ -959,16 +959,22 @@ object SherpaVoice {
             showComposing(service, preview(held))
 
             val pending = ArrayList<FloatArray>()
+            var pendingSamples = 0
+            val maxPendingSamples = SAMPLE_RATE * 15
             if (!loading.isCompleted) toast(context, STATUS_LOADING)
-            while (!loading.isCompleted && currentCoroutineContext()[Job]?.isActive != false) {
+            while (!loading.isCompleted && !stopRequested && currentCoroutineContext()[Job]?.isActive != false) {
                 val n = audioRecord.read(buffer, 0, buffer.size)
                 if (n < 0) error("microphone read failed: $n")
                 if (n == 0) continue
                 val samples = FloatArray(n) { buffer[it] / 32768f }
                 updateLevel(samples, n)
-                pending.add(samples)
+                if (pendingSamples < maxPendingSamples) {
+                    pending.add(samples)
+                    pendingSamples += samples.size
+                }
                 bufferUtterance(samples)
             }
+            if (stopRequested) return
             val rec = loading.await()
             val stream = rec.createStream().also { createdStream = it }
             for (chunk in pending) stream.acceptWaveform(chunk, SAMPLE_RATE)
