@@ -13,6 +13,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
@@ -37,6 +39,7 @@ object VoiceModelDownloader {
         val downloadUrl: String,
         val archiveName: String,
         val approxSize: String,
+        val directFiles: List<Pair<String, String>> = emptyList(),
         val requiredCheck: (File) -> Boolean,
     )
 
@@ -63,7 +66,13 @@ object VoiceModelDownloader {
                     dirName = "sherpa-paraformer-zh-en",
                     downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-paraformer-bilingual-zh-en.tar.bz2",
                     archiveName = "sherpa-onnx-paraformer-zh-en.tar.bz2",
-                    approxSize = "~226 MB (int8)",
+                    approxSize = "~226 MB (仅 int8)",
+                    directFiles =
+                        listOf(
+                            "encoder.int8.onnx" to "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en/resolve/main/encoder.int8.onnx",
+                            "decoder.int8.onnx" to "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en/resolve/main/decoder.int8.onnx",
+                            "tokens.txt" to "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en/resolve/main/tokens.txt",
+                        ),
                     requiredCheck = { dir ->
                         File(dir, "encoder.int8.onnx").let { it.isFile && it.length() > 0 } &&
                             File(dir, "decoder.int8.onnx").let { it.isFile && it.length() > 0 } &&
@@ -117,35 +126,73 @@ object VoiceModelDownloader {
 
         activeJob =
             scope.launch {
-                val tmpArchive = File(app.cacheDir, "${spec.archiveName}.part")
+                val cacheBase = app.externalCacheDir ?: app.cacheDir
+                cacheBase.mkdirs()
+                val uniqueId = System.nanoTime()
+                val destDir = targetDir(app, model)
+                val staging = File(destDir.parentFile, "${destDir.name}.dl-$uniqueId")
+                val tmpArchive = File(cacheBase, "${spec.archiveName}.$uniqueId.part")
+
                 val result =
                     runCatching {
                         postMain { onProgress(0, "正在连接下载源…") }
-                        downloadWithRedirects(spec.downloadUrl, tmpArchive) { downloaded, total ->
-                            if (total > 0L) {
-                                val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 99)
-                                val mb = downloaded / (1024.0 * 1024.0)
-                                val totalMb = total / (1024.0 * 1024.0)
-                                postMain {
-                                    onProgress(
-                                        pct,
-                                        "正在下载 $pct%%（%.1f / %.1f MB）".format(mb, totalMb),
-                                    )
+                        if (spec.directFiles.isNotEmpty()) {
+                            staging.mkdirs()
+                            val count = spec.directFiles.size
+                            spec.directFiles.forEachIndexed { idx, (fileName, url) ->
+                                currentCoroutineContext().ensureActive()
+                                val target = File(staging, fileName)
+                                downloadWithRedirects(url, target) { downloaded, total ->
+                                    if (total > 0L) {
+                                        val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 99)
+                                        val mb = downloaded / (1024.0 * 1024.0)
+                                        val totalMb = total / (1024.0 * 1024.0)
+                                        postMain {
+                                            onProgress(
+                                                pct,
+                                                "正在下载 (${idx + 1}/$count) $fileName $pct%%（%.1f / %.1f MB）".format(mb, totalMb),
+                                            )
+                                        }
+                                    } else {
+                                        val mb = downloaded / (1024.0 * 1024.0)
+                                        postMain {
+                                            onProgress(-1, "正在下载 (${idx + 1}/$count) $fileName %.1f MB…".format(mb))
+                                        }
+                                    }
                                 }
-                            } else {
-                                val mb = downloaded / (1024.0 * 1024.0)
-                                postMain { onProgress(-1, "正在下载 %.1f MB…".format(mb)) }
                             }
-                        }
+                            if (!spec.requiredCheck(staging)) {
+                                error("下载完成但缺少必需的模型文件")
+                            }
+                            swapIntoPlace(staging, destDir)
+                        } else {
+                            downloadWithRedirects(spec.downloadUrl, tmpArchive) { downloaded, total ->
+                                if (total > 0L) {
+                                    val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 99)
+                                    val mb = downloaded / (1024.0 * 1024.0)
+                                    val totalMb = total / (1024.0 * 1024.0)
+                                    postMain {
+                                        onProgress(
+                                            pct,
+                                            "正在下载 $pct%%（%.1f / %.1f MB）".format(mb, totalMb),
+                                        )
+                                    }
+                                } else {
+                                    val mb = downloaded / (1024.0 * 1024.0)
+                                    postMain { onProgress(-1, "正在下载 %.1f MB…".format(mb)) }
+                                }
+                            }
 
-                        postMain { onProgress(99, "正在解压模型…") }
-                        val destDir = targetDir(app, model)
-                        tmpArchive.inputStream().use { input ->
-                            extractArchiveToDir(input, spec.archiveName, destDir, spec)
+                            currentCoroutineContext().ensureActive()
+                            postMain { onProgress(99, "正在解压模型…") }
+                            tmpArchive.inputStream().use { input ->
+                                extractArchiveToDir(input, spec.archiveName, destDir, spec)
+                            }
                         }
                     }
 
                 runCatching { tmpArchive.delete() }
+                runCatching { if (staging.exists()) staging.deleteRecursively() }
                 activeJob = null
                 postMain { onComplete(result) }
             }
@@ -174,7 +221,7 @@ object VoiceModelDownloader {
         }
     }
 
-    private fun downloadWithRedirects(
+    private suspend fun downloadWithRedirects(
         urlStr: String,
         dest: File,
         onBytes: (downloaded: Long, total: Long) -> Unit,
@@ -184,6 +231,7 @@ object VoiceModelDownloader {
         var conn: HttpURLConnection? = null
         try {
             while (true) {
+                currentCoroutineContext().ensureActive()
                 conn =
                     (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                         instanceFollowRedirects = true
@@ -213,6 +261,7 @@ object VoiceModelDownloader {
             conn.inputStream.use { input ->
                 dest.outputStream().use { output ->
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val n = input.read(buf)
                         if (n <= 0) break
                         output.write(buf, 0, n)
@@ -237,7 +286,7 @@ object VoiceModelDownloader {
         destDir: File,
         spec: ModelSpec,
     ) {
-        val staging = File(destDir.parentFile, "${destDir.name}.importing")
+        val staging = File(destDir.parentFile, "${destDir.name}.importing-${System.nanoTime()}")
         if (staging.exists()) staging.deleteRecursively()
         staging.mkdirs()
 
@@ -245,10 +294,10 @@ object VoiceModelDownloader {
         val lower = hintName.lowercase()
         try {
             when {
-                lower.endsWith(".zip") -> extractZip(buffered, staging)
+                lower.endsWith(".zip") -> extractZip(buffered, staging, spec.model)
                 lower.endsWith(".tar.bz2") || lower.endsWith(".tbz2") || looksLikeBzip2(buffered) ->
-                    extractTar(BZip2CompressorInputStream(buffered, true), staging)
-                lower.endsWith(".tar") -> extractTar(buffered, staging)
+                    extractTar(BZip2CompressorInputStream(buffered, true), staging, spec.model)
+                lower.endsWith(".tar") -> extractTar(buffered, staging, spec.model)
                 else -> error("不支持的压缩格式，请选择 .tar.bz2 / .tar / .zip")
             }
 
@@ -256,17 +305,24 @@ object VoiceModelDownloader {
                 error("压缩包里缺少必需的模型文件（*.onnx / tokens.txt）")
             }
 
-            if (destDir.exists()) destDir.deleteRecursively()
-            if (!staging.renameTo(destDir)) {
-                destDir.mkdirs()
-                staging.listFiles().orEmpty().forEach { src ->
-                    src.copyTo(File(destDir, src.name), overwrite = true)
-                }
-                staging.deleteRecursively()
-            }
+            swapIntoPlace(staging, destDir)
         } catch (t: Throwable) {
             staging.deleteRecursively()
             throw t
+        }
+    }
+
+    private fun swapIntoPlace(
+        staging: File,
+        destDir: File,
+    ) {
+        if (destDir.exists()) destDir.deleteRecursively()
+        if (!staging.renameTo(destDir)) {
+            destDir.mkdirs()
+            staging.listFiles().orEmpty().forEach { src ->
+                src.copyTo(File(destDir, src.name), overwrite = true)
+            }
+            staging.deleteRecursively()
         }
     }
 
@@ -278,14 +334,24 @@ object VoiceModelDownloader {
         return b0 == 'B'.code && b1 == 'Z'.code
     }
 
-    private fun shouldKeepModelFile(name: String): Boolean {
+    private fun shouldKeepModelFile(
+        name: String,
+        model: SherpaVoice.PrimaryModel,
+    ): Boolean {
         val lower = name.lowercase()
-        return lower.endsWith(".onnx") || lower == "tokens.txt"
+        if (lower == "tokens.txt") return true
+        if (!lower.endsWith(".onnx")) return false
+        // Skip oversized FP32 weights bundled inside Paraformer's official archive (~825 MB unused).
+        if (model == SherpaVoice.PrimaryModel.PARAFORMER) {
+            return lower == "encoder.int8.onnx" || lower == "decoder.int8.onnx"
+        }
+        return true
     }
 
     private fun extractTar(
         stream: InputStream,
         destDir: File,
+        model: SherpaVoice.PrimaryModel,
     ) {
         TarArchiveInputStream(stream).use { tar ->
             val buf = ByteArray(64 * 1024)
@@ -293,7 +359,7 @@ object VoiceModelDownloader {
                 val entry = tar.nextEntry ?: break
                 if (entry.isDirectory) continue
                 val baseName = File(entry.name).name
-                if (!shouldKeepModelFile(baseName)) continue
+                if (!shouldKeepModelFile(baseName, model)) continue
                 File(destDir, baseName).outputStream().use { out ->
                     while (true) {
                         val n = tar.read(buf)
@@ -308,6 +374,7 @@ object VoiceModelDownloader {
     private fun extractZip(
         stream: InputStream,
         destDir: File,
+        model: SherpaVoice.PrimaryModel,
     ) {
         ZipInputStream(stream).use { zip ->
             val buf = ByteArray(64 * 1024)
@@ -315,7 +382,7 @@ object VoiceModelDownloader {
                 val entry = zip.nextEntry ?: break
                 if (entry.isDirectory) continue
                 val baseName = File(entry.name).name
-                if (!shouldKeepModelFile(baseName)) continue
+                if (!shouldKeepModelFile(baseName, model)) continue
                 File(destDir, baseName).outputStream().use { out ->
                     while (true) {
                         val n = zip.read(buf)
