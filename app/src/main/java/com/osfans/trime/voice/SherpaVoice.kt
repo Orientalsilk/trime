@@ -220,6 +220,8 @@ object SherpaVoice {
         }
     }
 
+    fun isParaformerInstalled(context: Context): Boolean = modelReady(modelDir(context)) || hasBundledModel(context)
+
     fun isXAsrInstalled(context: Context): Boolean = findXAsrModel(context) != null
 
     fun isSenseVoiceInstalled(context: Context): Boolean = findSenseVoiceModel(context) != null
