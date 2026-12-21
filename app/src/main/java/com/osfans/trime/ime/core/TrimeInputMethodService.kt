@@ -428,7 +428,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         // moment to drop the ones that are not currently shown.
         inputView?.trimMemory()
         // The offline voice model is hundreds of MB; reload it later rather than hold it under pressure.
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) com.osfans.trime.voice.SherpaVoice.onTrimMemory()
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) com.osfans.trime.voice.SherpaVoice.onTrimMemory()
     }
 
     override fun onDestroy() {
@@ -723,6 +723,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         val (useVirtualKeyboard, useCandidatesView) =
             inputDeviceManager.evaluateOnStartInputView(attribute, this)
         if (useVirtualKeyboard) {
+            com.osfans.trime.voice.SherpaVoice.warmUp(this)
             val pkgName = resolvePackageName(attribute)
             if (rime.run { isSessionPending(pkgName) && isReady }) {
                 // [InputView.startInput] reads the active session (it picks the
