@@ -169,12 +169,6 @@ SPDX-License-Identifier: GPL-3.0-or-later
             </intent-filter>
         </activity-alias>
 
-        <!-- All activities must be declared above         <activity
-            android:name=".voice.VoiceModelImportActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
-        <activity-alias> tag -->
+        <!-- All activities must be declared above <activity-alias> tag -->
     </application>
 </manifest>
