@@ -6,11 +6,11 @@
 package com.osfans.trime.core.data
 
 import android.util.Base64
+import com.osfans.trime.util.AppHttpClient
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -26,7 +26,6 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
-import java.util.concurrent.TimeUnit
 import javax.xml.parsers.DocumentBuilderFactory
 
 data class WebDavRemoteFile(
@@ -65,6 +64,7 @@ class WebDavClient(
     private val basePrefixWithSlash: String = if (basePrefix == "/") "/" else "$basePrefix/"
 
     private val auth: String = Credentials.basic(account, password, Charsets.UTF_8)
+    private val client = AppHttpClient.shared
 
     private val createdDirs = mutableSetOf<String>()
     private val createdRootDirs = mutableSetOf<String>()
@@ -72,7 +72,7 @@ class WebDavClient(
     private fun executeWithRetry(request: Request): Response {
         var attempt = 0
         while (true) {
-            val response = sharedClient.newCall(request).execute()
+            val response = client.newCall(request).execute()
             val statusCode = response.code
             if (statusCode !in RETRYABLE_STATUS_CODES || attempt >= MAX_RETRIES) {
                 return response
@@ -88,7 +88,14 @@ class WebDavClient(
                 attempt + 1,
                 MAX_RETRIES,
             )
-            if (waitMs > 0) Thread.sleep(waitMs)
+            if (waitMs > 0) {
+                try {
+                    Thread.sleep(waitMs)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IOException("Interrupted while waiting to retry WebDAV request", e)
+                }
+            }
             attempt++
         }
     }
@@ -390,15 +397,6 @@ class WebDavClient(
         private val XML_MEDIA_TYPE = "application/xml; charset=utf-8".toMediaType()
         private val BINARY_MEDIA_TYPE = "application/octet-stream".toMediaType()
         private val EMPTY_BODY = ByteArray(0).toRequestBody(null)
-
-        /** Shared connection pool and dispatcher across every sync client instance. */
-        private val sharedClient: OkHttpClient by lazy {
-            OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(60, TimeUnit.SECONDS)
-                .writeTimeout(120, TimeUnit.SECONDS)
-                .build()
-        }
         private const val PROPFIND_BODY = """<?xml version="1.0" encoding="utf-8"?>
             <d:propfind xmlns:d="DAV:">
               <d:prop>

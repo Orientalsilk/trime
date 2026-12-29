@@ -161,7 +161,10 @@ class Rime :
     }
 
     override suspend fun syncUserData(): Boolean = lock.withLock {
-        if (!UserDataManager.sync()) return@withLock false
+        val preSyncOk = UserDataManager.sync()
+        if (!preSyncOk && com.osfans.trime.core.data.WebDavSyncManager.isEnabled()) {
+            return@withLock false
+        }
         // RimeSyncUserData schedules maintenance asynchronously and returns once the
         // worker is started. Wait for DeployMessage so callers (e.g. export) only
         // proceed after sync/<installation_id>/ has been written.

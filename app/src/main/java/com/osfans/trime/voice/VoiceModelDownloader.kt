@@ -9,20 +9,28 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import com.osfans.trime.util.AppHttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import okhttp3.Call
+import okhttp3.Request
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import timber.log.Timber
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
 /**
@@ -33,6 +41,30 @@ import java.util.zip.ZipInputStream
  *   implementation("org.apache.commons:commons-compress:1.27.1")
  */
 object VoiceModelDownloader {
+    private const val BUFFER_SIZE = 64 * 1024
+    private const val MAX_DOWNLOAD_RETRIES = 2
+    private const val BASE_RETRY_DELAY_MS = 1000L
+    private const val MAX_RETRY_AFTER_MS = 10_000L
+    private val RETRYABLE_STATUS_CODES = setOf(408, 429, 500, 502, 503, 504)
+
+    private class DownloadHttpException(
+        val statusCode: Int,
+        val retryAfterSeconds: Long?,
+    ) : IOException("下载失败：HTTP $statusCode")
+
+    private data class ContentRange(
+        val start: Long,
+        val total: Long?,
+    )
+
+    private val httpClient by lazy {
+        AppHttpClient.shared
+            .newBuilder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+
     data class ModelSpec(
         val model: SherpaVoice.PrimaryModel,
         val dirName: String,
@@ -100,9 +132,12 @@ object VoiceModelDownloader {
     @Volatile
     private var activeJob: Job? = null
 
+    @Volatile
+    private var activeCall: Call? = null
+
     fun cancelActiveDownload() {
         activeJob?.cancel()
-        activeJob = null
+        activeCall?.cancel()
     }
 
     fun targetDir(
@@ -122,16 +157,20 @@ object VoiceModelDownloader {
     ) {
         val app = context.applicationContext
         val spec = SPECS.getValue(model)
-        cancelActiveDownload()
+        val previousJob = activeJob
+        previousJob?.cancel()
+        activeCall?.cancel()
 
         activeJob =
             scope.launch {
+                previousJob?.cancelAndJoin()
                 val cacheBase = app.externalCacheDir ?: app.cacheDir
                 cacheBase.mkdirs()
-                val uniqueId = System.nanoTime()
                 val destDir = targetDir(app, model)
-                val staging = File(destDir.parentFile, "${destDir.name}.dl-$uniqueId")
-                val tmpArchive = File(cacheBase, "${spec.archiveName}.$uniqueId.part")
+                // Stable partial paths so a cancelled or interrupted download can resume later.
+                val staging = File(destDir.parentFile, "${destDir.name}.dl-partial")
+                val tmpArchive = File(cacheBase, "${spec.archiveName}.part")
+                var archiveDownloaded = false
 
                 val result =
                     runCatching {
@@ -142,7 +181,9 @@ object VoiceModelDownloader {
                             spec.directFiles.forEachIndexed { idx, (fileName, url) ->
                                 currentCoroutineContext().ensureActive()
                                 val target = File(staging, fileName)
-                                downloadWithRedirects(url, target) { downloaded, total ->
+                                if (target.isFile && target.length() > 0L) return@forEachIndexed
+                                val partial = File(staging, "$fileName.part")
+                                downloadWithResume(url, partial) { downloaded, total ->
                                     if (total > 0L) {
                                         val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 99)
                                         val mb = downloaded / (1024.0 * 1024.0)
@@ -160,13 +201,18 @@ object VoiceModelDownloader {
                                         }
                                     }
                                 }
+                                if (target.exists()) target.delete()
+                                if (!partial.renameTo(target)) {
+                                    partial.copyTo(target, overwrite = true)
+                                    partial.delete()
+                                }
                             }
                             if (!spec.requiredCheck(staging)) {
                                 error("下载完成但缺少必需的模型文件")
                             }
                             swapIntoPlace(staging, destDir)
                         } else {
-                            downloadWithRedirects(spec.downloadUrl, tmpArchive) { downloaded, total ->
+                            downloadWithResume(spec.downloadUrl, tmpArchive) { downloaded, total ->
                                 if (total > 0L) {
                                     val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 99)
                                     val mb = downloaded / (1024.0 * 1024.0)
@@ -182,6 +228,7 @@ object VoiceModelDownloader {
                                     postMain { onProgress(-1, "正在下载 %.1f MB…".format(mb)) }
                                 }
                             }
+                            archiveDownloaded = true
 
                             currentCoroutineContext().ensureActive()
                             postMain { onProgress(99, "正在解压模型…") }
@@ -191,9 +238,8 @@ object VoiceModelDownloader {
                         }
                     }
 
-                runCatching { tmpArchive.delete() }
-                runCatching { if (staging.exists()) staging.deleteRecursively() }
-                activeJob = null
+                if (result.isSuccess || archiveDownloaded) runCatching { tmpArchive.delete() }
+                if (result.isSuccess) runCatching { if (staging.exists()) staging.deleteRecursively() }
                 postMain { onComplete(result) }
             }
     }
@@ -221,63 +267,138 @@ object VoiceModelDownloader {
         }
     }
 
-    private suspend fun downloadWithRedirects(
+    private suspend fun downloadWithResume(
         urlStr: String,
         dest: File,
         onBytes: (downloaded: Long, total: Long) -> Unit,
     ) {
-        var currentUrl = urlStr
-        var redirects = 0
-        var conn: HttpURLConnection? = null
-        try {
-            while (true) {
+        var attempt = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            try {
+                downloadOnce(urlStr, dest, onBytes)
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isRetryableDownloadError(e) || attempt >= MAX_DOWNLOAD_RETRIES) throw e
                 currentCoroutineContext().ensureActive()
-                conn =
-                    (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = true
-                        connectTimeout = 20_000
-                        readTimeout = 30_000
-                        setRequestProperty("User-Agent", "Trime/Android")
-                    }
-                val code = conn.responseCode
-                if (code in 300..399) {
-                    val next = conn.getHeaderField("Location") ?: error("重定向地址为空 ($code)")
-                    conn.disconnect()
-                    if (++redirects > 6) error("重定向次数过多")
-                    currentUrl = next
-                    continue
-                }
-                if (code !in 200..299) {
-                    error("下载失败：HTTP $code")
-                }
-                break
+                val waitMs = retryDelayMillis(e, attempt)
+                attempt++
+                Timber.w(
+                    e,
+                    "Voice model download failed, retrying in %d ms (attempt %d/%d)",
+                    waitMs,
+                    attempt,
+                    MAX_DOWNLOAD_RETRIES,
+                )
+                delay(waitMs)
             }
+        }
+    }
 
-            val total = conn.contentLengthLong
-            dest.parentFile?.mkdirs()
-            val buf = ByteArray(64 * 1024)
-            var downloaded = 0L
-            var lastReportMs = 0L
-            conn.inputStream.use { input ->
-                dest.outputStream().use { output ->
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        output.write(buf, 0, n)
-                        downloaded += n
-                        val now = System.currentTimeMillis()
-                        if (now - lastReportMs >= 200L) {
-                            lastReportMs = now
-                            onBytes(downloaded, total)
+    private fun isRetryableDownloadError(e: Exception): Boolean = when (e) {
+        is DownloadHttpException -> e.statusCode in RETRYABLE_STATUS_CODES
+        is IOException -> true
+        else -> false
+    }
+
+    private fun retryDelayMillis(e: Exception, attempt: Int): Long {
+        val retryAfter = (e as? DownloadHttpException)?.retryAfterSeconds
+        if (retryAfter != null) return (retryAfter * 1000L).coerceIn(0L, MAX_RETRY_AFTER_MS)
+        return BASE_RETRY_DELAY_MS shl attempt
+    }
+
+    private suspend fun downloadOnce(
+        urlStr: String,
+        dest: File,
+        onBytes: (downloaded: Long, total: Long) -> Unit,
+    ) {
+        dest.parentFile?.mkdirs()
+        var restartedOn416 = false
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val existing = if (dest.isFile) dest.length() else 0L
+            val requestBuilder =
+                Request.Builder()
+                    .url(urlStr)
+                    .header("User-Agent", "Trime/Android")
+            if (existing > 0L) requestBuilder.header("Range", "bytes=$existing-")
+            var restartWithoutRange = false
+            val call = httpClient.newCall(requestBuilder.build())
+            activeCall = call
+            try {
+                call.execute().use { response ->
+                    if (response.code == 416 && existing > 0L && !restartedOn416) {
+                        // Stored partial file exceeds the remote size; restart from zero once.
+                        dest.delete()
+                        restartedOn416 = true
+                        restartWithoutRange = true
+                        return@use
+                    }
+                    if (response.code !in 200..299) {
+                        throw DownloadHttpException(
+                            response.code,
+                            response.header("Retry-After")?.trim()?.toLongOrNull(),
+                        )
+                    }
+                    val body = response.body ?: throw IOException("下载响应为空")
+                    val contentLength = body.contentLength()
+                    val contentRange =
+                        if (response.code == 206) parseContentRange(response.header("Content-Range")) else null
+                    if (contentRange != null && contentRange.start != existing) {
+                        dest.delete()
+                        throw IOException("断点续传区间不一致：请求 $existing，返回 ${contentRange.start}")
+                    }
+                    val append = response.code == 206 && existing > 0L
+                    val startOffset = if (append) existing else 0L
+                    val total =
+                        contentRange?.total?.takeIf { it > 0L }
+                            ?: contentLength.takeIf { it >= 0L }?.let { startOffset + it }
+                            ?: -1L
+                    val buf = ByteArray(BUFFER_SIZE)
+                    var downloaded = startOffset
+                    var lastReportMs = 0L
+                    if (startOffset > 0L) onBytes(startOffset, total)
+                    body.byteStream().use { input ->
+                        FileOutputStream(dest, append).use { output ->
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                output.write(buf, 0, n)
+                                downloaded += n
+                                val now = System.currentTimeMillis()
+                                if (now - lastReportMs >= 200L) {
+                                    lastReportMs = now
+                                    onBytes(downloaded, total)
+                                }
+                            }
                         }
                     }
+                    val finalLength = dest.length()
+                    if (total > 0L && finalLength != total) {
+                        throw IOException("下载不完整：$finalLength/$total")
+                    }
+                    onBytes(finalLength, total)
                 }
+            } finally {
+                if (activeCall === call) activeCall = null
             }
-            onBytes(downloaded, total)
-        } finally {
-            conn?.disconnect()
+            if (restartWithoutRange) continue
+            return
         }
+    }
+
+    private fun parseContentRange(header: String?): ContentRange? {
+        val raw = header?.trim().orEmpty()
+        if (!raw.startsWith("bytes ", ignoreCase = true)) return null
+        val value = raw.substring(6).trim()
+        val range = value.substringBefore('/')
+        val totalPart = value.substringAfter('/', "")
+        val start = range.substringBefore('-').toLongOrNull() ?: return null
+        val total = totalPart.toLongOrNull()?.takeIf { it > 0L }
+        return ContentRange(start, total)
     }
 
     private fun extractArchiveToDir(

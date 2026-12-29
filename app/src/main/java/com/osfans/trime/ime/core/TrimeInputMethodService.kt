@@ -428,7 +428,10 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         // moment to drop the ones that are not currently shown.
         inputView?.trimMemory()
         // The offline voice model is hundreds of MB; reload it later rather than hold it under pressure.
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) com.osfans.trime.voice.SherpaVoice.onTrimMemory()
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            com.osfans.trime.voice.SherpaVoice.onTrimMemory()
+            com.osfans.trime.handwriting.HandwritingEngine.release()
+        }
     }
 
     override fun onDestroy() {
