@@ -107,12 +107,14 @@ class HandwritingCanvasView(
                 invalidate()
                 return true
             }
+
             MotionEvent.ACTION_MOVE -> {
                 currentPath?.lineTo(x, y)
                 currentStroke?.addPoint(Ink.Point.create(x, y, t))
                 invalidate()
                 return true
             }
+
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 currentStroke?.let {
                     it.addPoint(Ink.Point.create(x, y, t))

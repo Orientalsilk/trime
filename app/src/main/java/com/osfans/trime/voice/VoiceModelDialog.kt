@@ -44,12 +44,11 @@ object VoiceModelDialog {
         val senseVoiceReady = SherpaVoice.isSenseVoiceInstalled(context)
         val secondPassChecked = SherpaVoice.isSecondPassEnabled(context)
 
-        fun isReady(model: SherpaVoice.PrimaryModel): Boolean =
-            when (model) {
-                SherpaVoice.PrimaryModel.PARAFORMER -> paraformerReady
-                SherpaVoice.PrimaryModel.XASR -> xAsrReady
-                SherpaVoice.PrimaryModel.SENSEVOICE -> senseVoiceReady
-            }
+        fun isReady(model: SherpaVoice.PrimaryModel): Boolean = when (model) {
+            SherpaVoice.PrimaryModel.PARAFORMER -> paraformerReady
+            SherpaVoice.PrimaryModel.XASR -> xAsrReady
+            SherpaVoice.PrimaryModel.SENSEVOICE -> senseVoiceReady
+        }
 
         var focusedModel = selectedModel
 

@@ -399,12 +399,14 @@ object SherpaVoice {
                         ensurePunctuationInstalled(app, dir)
                         getPunctuation(dir)
                     }
+
                     selected == PrimaryModel.XASR && xAsrModel != null -> {
                         getRecognizer(xAsrModel)
                         if (isSecondPassEnabled(app) && senseVoiceModel != null) {
                             getOfflineRecognizer(senseVoiceModel)
                         }
                     }
+
                     else -> {
                         val dir = modelDir(app)
                         if (ensureInstalled(app, dir)) {
@@ -583,11 +585,13 @@ object SherpaVoice {
                                 Timber.i("Using standalone SenseVoice offline model: %s", senseVoiceModel.model.name)
                                 runOfflineSession(service, senseVoiceModel)
                             }
+
                             useXAsr && xAsrModel != null -> {
                                 Timber.i("Using selected X-ASR model: %s", xAsrModel.encoder.name)
                                 val secondPass = if (isSecondPassEnabled(context)) senseVoiceModel else null
                                 runStreamingSession(service, xAsrModel, secondPass)
                             }
+
                             else -> {
                                 if (selected != PrimaryModel.PARAFORMER) {
                                     toast(context, "所选模型未就绪，已自动回退到 Paraformer")

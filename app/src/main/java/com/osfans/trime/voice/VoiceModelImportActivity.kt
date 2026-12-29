@@ -76,12 +76,11 @@ class VoiceModelImportActivity : Activity() {
         finish()
     }
 
-    private fun queryDisplayName(uri: Uri): String? =
-        runCatching {
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) c.getString(0) else null
-            }
-        }.getOrNull()
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
 
     companion object {
         private const val EXTRA_MODEL_ID = "extra_model_id"

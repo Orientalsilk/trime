@@ -213,9 +213,7 @@ class OfflineRecognizer(
         return OfflineStream(p)
     }
 
-    fun getResult(stream: OfflineStream): OfflineRecognizerResult {
-        return getResult(stream.ptr)
-    }
+    fun getResult(stream: OfflineStream): OfflineRecognizerResult = getResult(stream.ptr)
 
     fun decode(stream: OfflineStream) = decode(ptr, stream.ptr)
 
@@ -333,7 +331,6 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                 modelType = "whisper",
             )
         }
-
 
         4 -> {
             val modelDir = "icefall-asr-zipformer-wenetspeech-20230615"
@@ -826,7 +823,7 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                     tokenizer = "$modelDir/Qwen3-0.6B",
                 ),
                 tokens = "",
-                numThreads=3,
+                numThreads = 3,
             )
         }
 
@@ -993,7 +990,7 @@ fun getOfflineModelConfig(type: Int): OfflineModelConfig? {
                     tokenizer = "$modelDir/tokenizer",
                 ),
                 tokens = "",
-                numThreads=3,
+                numThreads = 3,
             )
         }
 

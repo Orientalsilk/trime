@@ -124,18 +124,18 @@ object HandwritingEngine {
                 .build()
         runCatching {
             client.recognize(ink, context)
-            .addOnSuccessListener { result ->
-                val candidates =
-                    result.candidates
-                        .map { it.text.trim() }
-                        .filter { it.isNotEmpty() }
-                        .distinct()
-                        .take(maxCandidates)
-                onResult(candidates)
-            }.addOnFailureListener { e ->
-                Timber.e(e, "ML Kit handwriting recognition failed")
-                onError("识别失败：${e.localizedMessage ?: "请重试"}")
-            }
+                .addOnSuccessListener { result ->
+                    val candidates =
+                        result.candidates
+                            .map { it.text.trim() }
+                            .filter { it.isNotEmpty() }
+                            .distinct()
+                            .take(maxCandidates)
+                    onResult(candidates)
+                }.addOnFailureListener { e ->
+                    Timber.e(e, "ML Kit handwriting recognition failed")
+                    onError("识别失败：${e.localizedMessage ?: "请重试"}")
+                }
         }.onFailure { e ->
             Timber.e(e, "ML Kit recognize invocation failed")
             onError("识别失败：${e.javaClass.simpleName}: ${e.message ?: "请重试"}")

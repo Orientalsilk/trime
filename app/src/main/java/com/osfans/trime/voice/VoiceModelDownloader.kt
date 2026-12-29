@@ -68,11 +68,11 @@ object VoiceModelDownloader {
                     archiveName = "sherpa-onnx-paraformer-zh-en.tar.bz2",
                     approxSize = "~226 MB (仅 int8)",
                     directFiles =
-                        listOf(
-                            "encoder.int8.onnx" to "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en/resolve/main/encoder.int8.onnx",
-                            "decoder.int8.onnx" to "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en/resolve/main/decoder.int8.onnx",
-                            "tokens.txt" to "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en/resolve/main/tokens.txt",
-                        ),
+                    listOf(
+                        "encoder.int8.onnx" to "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en/resolve/main/encoder.int8.onnx",
+                        "decoder.int8.onnx" to "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en/resolve/main/decoder.int8.onnx",
+                        "tokens.txt" to "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-paraformer-bilingual-zh-en/resolve/main/tokens.txt",
+                    ),
                     requiredCheck = { dir ->
                         File(dir, "encoder.int8.onnx").let { it.isFile && it.length() > 0 } &&
                             File(dir, "decoder.int8.onnx").let { it.isFile && it.length() > 0 } &&
@@ -295,9 +295,12 @@ object VoiceModelDownloader {
         try {
             when {
                 lower.endsWith(".zip") -> extractZip(buffered, staging, spec.model)
+
                 lower.endsWith(".tar.bz2") || lower.endsWith(".tbz2") || looksLikeBzip2(buffered) ->
                     extractTar(BZip2CompressorInputStream(buffered, true), staging, spec.model)
+
                 lower.endsWith(".tar") -> extractTar(buffered, staging, spec.model)
+
                 else -> error("不支持的压缩格式，请选择 .tar.bz2 / .tar / .zip")
             }
 

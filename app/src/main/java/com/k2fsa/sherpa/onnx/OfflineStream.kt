@@ -5,8 +5,7 @@ class OfflineStream(var ptr: Long) {
         require(ptr != 0L) { "Failed to create native OfflineStream" }
     }
 
-    fun acceptWaveform(samples: FloatArray, sampleRate: Int) =
-        acceptWaveform(ptr, samples, sampleRate)
+    fun acceptWaveform(samples: FloatArray, sampleRate: Int) = acceptWaveform(ptr, samples, sampleRate)
 
     fun setOption(key: String, value: String) = setOption(ptr, key, value)
 

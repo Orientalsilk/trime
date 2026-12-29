@@ -23,6 +23,7 @@ import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.data.theme.model.LiquidKeyboard
+import com.osfans.trime.handwriting.HandwritingPanelDialog
 import com.osfans.trime.ime.core.InputView
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.dialog.EnabledSchemaPickerDialog
@@ -42,7 +43,6 @@ import com.osfans.trime.util.customFormatDateTime
 import com.osfans.trime.util.isAsciiPrintable
 import com.osfans.trime.util.toast
 import com.osfans.trime.voice.SherpaVoice
-import com.osfans.trime.handwriting.HandwritingPanelDialog
 import com.osfans.trime.voice.VoiceModelDialog
 import kotlinx.coroutines.launch
 import org.kodein.di.DI
@@ -188,9 +188,13 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
 
                 when (action.command) {
                     "liquid_keyboard" -> handleLiquidKeyboard(arg)
+
                     "menu_keyboard" -> navigator.open(InputRoute.Switches)
+
                     "clipboard_window" -> handleClipboardWindow(arg)
+
                     "voice_model_dialog" -> VoiceModelDialog.show(context, inputView)
+
                     "handwriting_panel" -> HandwritingPanelDialog.show(
                         context = context,
                         anchorView = inputView,
@@ -200,18 +204,31 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                         accentBgColor = scope.colors.hilitedCandidateBackColor,
                         accentTextColor = scope.colors.hilitedCandidateTextColor,
                     )
+
                     "set_color_scheme" -> handleColorScheme(arg)
+
                     "set_theme" -> handleTheme(arg)
+
                     "broadcast" -> service.sendBroadcast(Intent(arg))
+
                     "clipboard" -> handleClipboard()
+
                     "commit" -> service.commitText(arg)
+
                     "date" -> service.commitText(customFormatDateTime(arg))
+
                     "run" -> handleRunCommand(arg)
+
                     "apply" -> handleApplyCommand(arg)
+
                     "share_text" -> service.shareText()
+
                     "select_candidate" -> handleSelectCandidate(arg)
+
                     "switch_hide_key_symbol" -> switchHideKeySymbol()
+
                     "switch_hide_key_hint" -> switchHideKeyHint()
+
                     else -> handleIntentAction(action.command, arg)
                 }
             }
