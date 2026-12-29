@@ -124,6 +124,13 @@
     <string name="use_app_specific_storage_desc">使用应用内部私有存储空间，需要使用支持的文件管理器才能访问。卸载应用时，系统可能会询问是否保留数据，请始终做好备份。</string>
     <string name="external_sync_select_folder_message">外部同步需要选择数据文件夹。请选择存放 Trime 配置文件的位置。</string>
     <string name="external_sync_fallback_app_storage">文件夹选择失败或已取消。存储模式将回退为应用专属存储空间。</string>
+    <string name="webdav_sync">WebDAV 同步（坚果云）</string>
+    <string name="webdav_sync_summary">把共用的 Rime 配置与同步快照镜像到 WebDAV 文件夹，替代本地 SAF 文件夹；排除 build、fonts、*.gram、*.userdb、installation/user/weasel/trime 等各端专属文件。</string>
+    <string name="webdav_url">WebDAV 地址</string>
+    <string name="webdav_account">账号</string>
+    <string name="webdav_password">应用密码</string>
+    <string name="webdav_password_unset">未设置</string>
+    <string name="webdav_root">远程根目录</string>
     <string name="maintenance">维护</string>
     <string name="loading">正在加载…</string>
     <string name="reset">恢复默认设置</string>

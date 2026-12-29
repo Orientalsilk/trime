@@ -108,7 +108,9 @@ object UserDataManager {
 
     fun useExternalSync(): Boolean = dataStorageMode == DataStorageMode.EXTERNAL_SYNC
 
-    fun hasExternalAccess(): Boolean = StorageAccess.persistedPermissions().any {
+    fun useWebDavSync(): Boolean = WebDavSyncManager.isEnabled()
+
+    fun hasExternalAccess(): Boolean = useWebDavSync() || StorageAccess.persistedPermissions().any {
         it.uri == externalRimeDir && it.read && it.write
     }
 
@@ -119,11 +121,12 @@ object UserDataManager {
      * explain a refused startup without a debugger attached.
      */
     fun storageStateDescription(): String = "directBoot=$isDirectBootMode, mode=$dataStorageMode, " +
+        "webdav=${WebDavSyncManager.isEnabled()}, " +
         "hasExternalUri=${externalRimeTreeUri.isNotEmpty()}, hasExternalAccess=${hasExternalAccess()}"
 
     fun isStorageChoiceDone(): Boolean = when (dataStorageMode) {
         DataStorageMode.APP_STORAGE -> true
-        DataStorageMode.EXTERNAL_SYNC -> externalRimeTreeUri.isNotEmpty()
+        DataStorageMode.EXTERNAL_SYNC -> externalRimeTreeUri.isNotEmpty() || WebDavSyncManager.isEnabled()
     }
 
     /**
@@ -161,6 +164,7 @@ object UserDataManager {
         // The external tree lives on credential-encrypted storage and is unreachable
         // before the first unlock; direct boot works from a device-protected copy instead.
         if (isDirectBootMode) return@withLock true
+        if (useWebDavSync()) return@withLock WebDavSyncManager.sync()
         if (!useExternalSync()) return@withLock true
         if (!hasExternalAccess()) {
             DeployNotification.promptDataPathPermissionRevoked()

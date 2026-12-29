@@ -383,6 +383,11 @@ class AppPrefs(
             const val PERIODIC_BACKGROUND_SYNC_INTERVAL = "periodic_background_sync_interval"
             const val LAST_BACKGROUND_SYNC_STATUS = "last_background_sync_status"
             const val LAST_BACKGROUND_SYNC_TIME = "last_background_sync_time"
+            const val WEBDAV_ENABLED = "profile_webdav_enabled"
+            const val WEBDAV_URL = "profile_webdav_url"
+            const val WEBDAV_ACCOUNT = "profile_webdav_account"
+            const val WEBDAV_PASSWORD = "profile_webdav_password"
+            const val WEBDAV_ROOT = "profile_webdav_root"
         }
 
         val dataStorageMode = enum(R.string.data_storage_mode, DATA_STORAGE_MODE, DataStorageMode.EXTERNAL_SYNC)
@@ -391,6 +396,11 @@ class AppPrefs(
         val periodicBackgroundSyncInterval = int(PERIODIC_BACKGROUND_SYNC_INTERVAL, 30)
         val lastBackgroundSyncStatus = bool(LAST_BACKGROUND_SYNC_STATUS, false)
         val lastBackgroundSyncTime = long(LAST_BACKGROUND_SYNC_TIME, 0L)
+        val webdavEnabled = bool(WEBDAV_ENABLED, false)
+        val webdavUrl = string(WEBDAV_URL, "https://dav.jianguoyun.com/dav/")
+        val webdavAccount = string(WEBDAV_ACCOUNT, "")
+        val webdavPassword = string(WEBDAV_PASSWORD, "")
+        val webdavRoot = string(WEBDAV_ROOT, "RimeSync")
     }
 
     class Clipboard(

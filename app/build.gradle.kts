@@ -169,6 +169,7 @@ dependencies {
     implementation(libs.kodein.di)
     implementation(libs.kaml)
     implementation(libs.storageaccess)
+    implementation(libs.okhttp)
     implementation(libs.splitties.bitflags)
     implementation(libs.splitties.systemservices)
     implementation(libs.splitties.views.dsl)

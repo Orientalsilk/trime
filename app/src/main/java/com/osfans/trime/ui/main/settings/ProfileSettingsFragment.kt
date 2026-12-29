@@ -11,6 +11,7 @@ import android.provider.DocumentsContract
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
+import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.SwitchPreferenceCompat
@@ -69,6 +70,8 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
 
     private lateinit var dataStorageModePreference: ListPreference
     private lateinit var dataPathPreference: Preference
+    private lateinit var webdavEnablePreference: SwitchPreferenceCompat
+    private val webdavFieldPreferences = mutableListOf<Preference>()
 
     private lateinit var editSyncIntervalPreference: EditTextIntPreference
 
@@ -104,7 +107,16 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
 
     private fun updateStorageModeUi() {
         dataStorageModePreference.value = dataStorageMode.name
-        dataPathPreference.isEnabled = dataStorageMode == DataStorageMode.EXTERNAL_SYNC
+        val webdavEnabled = prefs.webdavEnabled.getValue()
+        dataPathPreference.isEnabled = dataStorageMode == DataStorageMode.EXTERNAL_SYNC && !webdavEnabled
+        if (::webdavEnablePreference.isInitialized) {
+            webdavEnablePreference.isChecked = webdavEnabled
+        }
+        webdavFieldPreferences.forEach { it.isEnabled = webdavEnabled }
+    }
+
+    private fun updateWebDavUi() {
+        updateStorageModeUi()
     }
 
     private fun pickDataPath() {
@@ -247,6 +259,67 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
                             promptSelectAnotherDirectory()
                             true
                         }
+                    },
+                )
+                addPreference(
+                    SwitchPreferenceCompat(ctx).apply {
+                        webdavEnablePreference = this
+                        key = AppPrefs.Profile.WEBDAV_ENABLED
+                        isIconSpaceReserved = false
+                        setTitle(R.string.webdav_sync)
+                        summary = getString(R.string.webdav_sync_summary)
+                        setChecked(prefs.webdavEnabled.getValue())
+                        setOnPreferenceChangeListener { _, newValue ->
+                            val enabled = newValue as Boolean
+                            prefs.webdavEnabled.setValue(enabled)
+                            if (enabled && prefs.dataStorageMode.getValue() == DataStorageMode.APP_STORAGE) {
+                                prefs.dataStorageMode.setValue(DataStorageMode.EXTERNAL_SYNC)
+                            }
+                            updateWebDavUi()
+                            true
+                        }
+                    },
+                )
+                addPreference(
+                    EditTextPreference(ctx).apply {
+                        key = AppPrefs.Profile.WEBDAV_URL
+                        isIconSpaceReserved = false
+                        setTitle(R.string.webdav_url)
+                        text = prefs.webdavUrl.getValue()
+                        summaryProvider = EditTextPreference.SimpleSummaryProvider.getInstance()
+                        webdavFieldPreferences += this
+                    },
+                )
+                addPreference(
+                    EditTextPreference(ctx).apply {
+                        key = AppPrefs.Profile.WEBDAV_ACCOUNT
+                        isIconSpaceReserved = false
+                        setTitle(R.string.webdav_account)
+                        text = prefs.webdavAccount.getValue()
+                        summaryProvider = EditTextPreference.SimpleSummaryProvider.getInstance()
+                        webdavFieldPreferences += this
+                    },
+                )
+                addPreference(
+                    EditTextPreference(ctx).apply {
+                        key = AppPrefs.Profile.WEBDAV_PASSWORD
+                        isIconSpaceReserved = false
+                        setTitle(R.string.webdav_password)
+                        text = prefs.webdavPassword.getValue()
+                        summaryProvider = Preference.SummaryProvider<EditTextPreference> { pref ->
+                            if (pref.text.isNullOrEmpty()) getString(R.string.webdav_password_unset) else "••••••••"
+                        }
+                        webdavFieldPreferences += this
+                    },
+                )
+                addPreference(
+                    EditTextPreference(ctx).apply {
+                        key = AppPrefs.Profile.WEBDAV_ROOT
+                        isIconSpaceReserved = false
+                        setTitle(R.string.webdav_root)
+                        text = prefs.webdavRoot.getValue()
+                        summaryProvider = EditTextPreference.SimpleSummaryProvider.getInstance()
+                        webdavFieldPreferences += this
                     },
                 )
             }
