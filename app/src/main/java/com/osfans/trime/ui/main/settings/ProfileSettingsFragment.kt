@@ -214,6 +214,7 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
         savedInstanceState: Bundle?,
         rootKey: String?,
     ) {
+        WebDavSyncManager.migrateLegacyDefaults()
         val ctx = requireContext()
         preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
             addCategory(R.string.storage) {

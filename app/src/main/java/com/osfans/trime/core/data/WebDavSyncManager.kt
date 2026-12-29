@@ -60,6 +60,9 @@ object WebDavSyncFilter {
  * manager only moves files in and out before and after that native merge.
  */
 object WebDavSyncManager {
+    private const val DEFAULT_ROOT = "RIME"
+    private const val LEGACY_DEFAULT_ROOT = "RimeSync"
+    private const val NUTSTORE_HOST = "jianguoyun.com"
     private const val SYNC_MANIFEST_NAME = ".webdav-sync-manifest.json"
     private const val SYNC_TARGET_NAME = ".webdav-sync-target.txt"
     private const val MTIME_TOLERANCE = 2000L
@@ -93,7 +96,30 @@ object WebDavSyncManager {
         runCatching { File(dataDir, SYNC_TARGET_NAME).delete() }
     }
 
-    private fun targetIdentity(url: String, root: String, account: String): String = listOf(url.trim().trimEnd('/'), root.trim().trim('/').ifEmpty { "RIME" }, account.trim())
+    private fun normalizeRoot(url: String, rawRoot: String): String {
+        val cleaned = rawRoot.trim().trim('/')
+        if (cleaned.isEmpty()) return DEFAULT_ROOT
+        if (cleaned.equals(LEGACY_DEFAULT_ROOT, ignoreCase = true) &&
+            url.contains(NUTSTORE_HOST, ignoreCase = true)
+        ) {
+            return DEFAULT_ROOT
+        }
+        return cleaned
+    }
+
+    /** Migrates the old Nutstore default (`RimeSync`, also persisted by preference UI) to `RIME`. */
+    fun migrateLegacyDefaults() {
+        val p = profile
+        val url = p.webdavUrl.getValue().trim()
+        val raw = p.webdavRoot.getValue()
+        val normalized = normalizeRoot(url, raw)
+        if (normalized != raw.trim().trim('/')) {
+            p.webdavRoot.setValue(normalized)
+            invalidateManifest()
+        }
+    }
+
+    private fun targetIdentity(url: String, root: String, account: String): String = listOf(url.trim().trimEnd('/'), root, account.trim())
         .joinToString("\n")
 
     private fun describeHttpError(e: WebDavHttpException): String = when (e.statusCode) {
@@ -116,7 +142,7 @@ object WebDavSyncManager {
         val url = p.webdavUrl.getValue().trim()
         val account = p.webdavAccount.getValue().trim()
         val password = p.webdavPassword.getValue()
-        val root = p.webdavRoot.getValue().trim().trim('/').ifEmpty { "RIME" }
+        val root = normalizeRoot(url, p.webdavRoot.getValue())
         if (url.isEmpty() || account.isEmpty() || password.isEmpty()) {
             lastError = "WebDAV 未配置完整：请填写地址、账号和坚果云第三方应用密码"
             Timber.w("WebDAV sync is enabled but not fully configured")
