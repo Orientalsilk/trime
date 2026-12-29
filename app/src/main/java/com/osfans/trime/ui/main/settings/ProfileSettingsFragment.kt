@@ -351,8 +351,8 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
                         text = prefs.webdavRoot.getValue()
                         summaryProvider = EditTextPreference.SimpleSummaryProvider.getInstance()
                         setOnPreferenceChangeListener { _, newValue ->
-                            val changed = newValue.toString().trim().trim('/').ifEmpty { "RimeSync" } !=
-                                prefs.webdavRoot.getValue().trim().trim('/').ifEmpty { "RimeSync" }
+                            val changed = newValue.toString().trim().trim('/').ifEmpty { "RIME" } !=
+                                prefs.webdavRoot.getValue().trim().trim('/').ifEmpty { "RIME" }
                             if (changed) WebDavSyncManager.invalidateManifest()
                             true
                         }

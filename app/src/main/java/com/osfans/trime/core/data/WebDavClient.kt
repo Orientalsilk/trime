@@ -72,16 +72,17 @@ class WebDavClient(
         .build()
 
     private val createdDirs = mutableSetOf<String>()
+    private val createdRootDirs = mutableSetOf<String>()
 
-    private fun urlOf(relativePath: String, isDir: Boolean = false): HttpUrl {
+    private fun urlOf(relativePath: String, isDir: Boolean = false, fromBase: Boolean = false): HttpUrl {
         val builder = base.newBuilder()
-        rootSegments.forEach { builder.addPathSegment(it) }
+        if (!fromBase) rootSegments.forEach { builder.addPathSegment(it) }
         relativePath.trim('/').split('/').filter { it.isNotEmpty() }.forEach { builder.addPathSegment(it) }
         if (isDir) builder.addPathSegment("")
         return builder.build()
     }
 
-    private fun requestBuilder(relativePath: String, isDir: Boolean = false): Request.Builder = Request.Builder().url(urlOf(relativePath, isDir)).header("Authorization", auth)
+    private fun requestBuilder(relativePath: String, isDir: Boolean = false, fromBase: Boolean = false): Request.Builder = Request.Builder().url(urlOf(relativePath, isDir, fromBase)).header("Authorization", auth)
 
     private fun relativeFromHref(href: String): String? {
         val rawPath = if (href.startsWith("http://", true) || href.startsWith("https://", true)) {
@@ -150,9 +151,10 @@ class WebDavClient(
         relativePath: String,
         isDir: Boolean,
         depth: String = "1",
+        fromBase: Boolean = false,
     ): List<WebDavRemoteFile> {
         val body = PROPFIND_BODY.toRequestBody(XML_MEDIA_TYPE)
-        val request = requestBuilder(relativePath, isDir)
+        val request = requestBuilder(relativePath, isDir, fromBase)
             .header("Depth", depth)
             .method("PROPFIND", body)
             .build()
@@ -172,14 +174,25 @@ class WebDavClient(
         return entries.firstOrNull { it.path == target } ?: entries.firstOrNull()
     }
 
-    private fun mkcol(relativePath: String) {
+    private fun directoryExists(relativePath: String, fromBase: Boolean = false): Boolean = runCatching {
+        propfind(relativePath, isDir = true, depth = "0", fromBase = fromBase).any { it.isDir }
+    }.getOrDefault(false)
+
+    private fun mkcol(relativePath: String, fromBase: Boolean = false) {
         if (relativePath.isEmpty()) return
-        val request = requestBuilder(relativePath, isDir = true)
+        val request = requestBuilder(relativePath, isDir = true, fromBase = fromBase)
             .method("MKCOL", EMPTY_BODY)
             .build()
         client.newCall(request).execute().use { response ->
             when (response.code) {
                 200, 201, 204, 405 -> Unit
+
+                // Some WebDAV servers (including Nutstore) return 409 when the collection
+                // already exists. Treat it as success only if a follow-up PROPFIND confirms it.
+                409 -> if (!directoryExists(relativePath, fromBase)) {
+                    throw WebDavHttpException("MKCOL", relativePath, 409)
+                }
+
                 else -> throw WebDavHttpException("MKCOL", relativePath, response.code)
             }
         }
@@ -190,9 +203,9 @@ class WebDavClient(
         var current = ""
         for (segment in rootSegments) {
             current = if (current.isEmpty()) segment else "$current/$segment"
-            if (createdDirs.add(current)) {
-                mkcol(current)
-            }
+            if (!createdRootDirs.add(current)) continue
+            if (directoryExists(current, fromBase = true)) continue
+            mkcol(current, fromBase = true)
         }
     }
 

@@ -93,13 +93,14 @@ object WebDavSyncManager {
         runCatching { File(dataDir, SYNC_TARGET_NAME).delete() }
     }
 
-    private fun targetIdentity(url: String, root: String, account: String): String = listOf(url.trim().trimEnd('/'), root.trim().trim('/').ifEmpty { "RimeSync" }, account.trim())
+    private fun targetIdentity(url: String, root: String, account: String): String = listOf(url.trim().trimEnd('/'), root.trim().trim('/').ifEmpty { "RIME" }, account.trim())
         .joinToString("\n")
 
     private fun describeHttpError(e: WebDavHttpException): String = when (e.statusCode) {
         401 -> "坚果云认证失败（HTTP 401）：请确认密码填的是「第三方应用密码」，不是登录密码"
         403 -> "坚果云拒绝访问（HTTP 403）：请检查账号权限或第三方应用密码"
         404 -> "远程目录不存在（HTTP 404）：请检查 WebDAV 地址和远程根目录"
+        409 -> "远程目录创建失败（HTTP 409）：请先在坚果云创建远程根目录，并检查目录名称是否正确"
         429, 503 -> "坚果云请求受限或服务暂不可用（HTTP ${e.statusCode}），请稍后重试"
         in 500..599 -> "坚果云服务器错误（HTTP ${e.statusCode}），请稍后重试"
         else -> "WebDAV 请求失败（HTTP ${e.statusCode}）：${e.method} ${e.path}"
@@ -115,7 +116,7 @@ object WebDavSyncManager {
         val url = p.webdavUrl.getValue().trim()
         val account = p.webdavAccount.getValue().trim()
         val password = p.webdavPassword.getValue()
-        val root = p.webdavRoot.getValue().trim().trim('/').ifEmpty { "RimeSync" }
+        val root = p.webdavRoot.getValue().trim().trim('/').ifEmpty { "RIME" }
         if (url.isEmpty() || account.isEmpty() || password.isEmpty()) {
             lastError = "WebDAV 未配置完整：请填写地址、账号和坚果云第三方应用密码"
             Timber.w("WebDAV sync is enabled but not fully configured")

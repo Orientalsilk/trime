@@ -400,7 +400,7 @@ class AppPrefs(
         val webdavUrl = string(WEBDAV_URL, "https://dav.jianguoyun.com/dav/")
         val webdavAccount = string(WEBDAV_ACCOUNT, "")
         val webdavPassword = string(WEBDAV_PASSWORD, "")
-        val webdavRoot = string(WEBDAV_ROOT, "RimeSync")
+        val webdavRoot = string(WEBDAV_ROOT, "RIME")
     }
 
     class Clipboard(
