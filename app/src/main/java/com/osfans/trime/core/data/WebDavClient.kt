@@ -35,6 +35,12 @@ data class WebDavRemoteFile(
     val lastModified: Long,
 )
 
+class WebDavHttpException(
+    val method: String,
+    val path: String,
+    val statusCode: Int,
+) : IOException("$method '$path' failed: HTTP $statusCode")
+
 /**
  * Minimal WebDAV client for syncing Rime user data with a Nutstore (坚果云) WebDAV folder.
  *
@@ -53,7 +59,9 @@ class WebDavClient(
     private val basePrefix: String = buildString {
         append('/')
         append((base.pathSegments.filter { it.isNotEmpty() } + rootSegments).joinToString("/"))
-    }
+    }.let { if (it.length > 1) it.trimEnd('/') else it }
+
+    private val basePrefixWithSlash: String = if (basePrefix == "/") "/" else "$basePrefix/"
 
     private val auth: String = Credentials.basic(account, password, Charsets.UTF_8)
 
@@ -85,8 +93,9 @@ class WebDavClient(
             URLDecoder.decode(rawPath.replace("+", "%2B"), "UTF-8")
         }.getOrNull() ?: return null
         val normalized = if (decoded.startsWith("/")) decoded else "/$decoded"
-        if (!normalized.startsWith(basePrefix)) return null
-        return normalized.substring(basePrefix.length).trim('/')
+        if (normalized != basePrefix && !normalized.startsWith(basePrefixWithSlash)) return null
+        if (normalized == basePrefix) return ""
+        return normalized.substring(basePrefixWithSlash.length).trim('/')
     }
 
     private fun parseDate(raw: String?): Long {
@@ -137,30 +146,41 @@ class WebDavClient(
         return result
     }
 
-    private fun propfind(relativePath: String, isDir: Boolean): List<WebDavRemoteFile> {
+    private fun propfind(
+        relativePath: String,
+        isDir: Boolean,
+        depth: String = "1",
+    ): List<WebDavRemoteFile> {
         val body = PROPFIND_BODY.toRequestBody(XML_MEDIA_TYPE)
         val request = requestBuilder(relativePath, isDir)
-            .header("Depth", "1")
+            .header("Depth", depth)
             .method("PROPFIND", body)
             .build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IOException("PROPFIND '$relativePath' failed: HTTP ${response.code}")
+                throw WebDavHttpException("PROPFIND", relativePath, response.code)
             }
             val stream = response.body?.byteStream() ?: return emptyList()
             return stream.use { parseMultiStatus(it) }
         }
     }
 
+    /** Fetches metadata for a single remote resource (Depth: 0), or null when unavailable. */
+    private fun stat(relativePath: String): WebDavRemoteFile? {
+        val target = relativePath.trim('/')
+        val entries = propfind(target, isDir = false, depth = "0")
+        return entries.firstOrNull { it.path == target } ?: entries.firstOrNull()
+    }
+
     private fun mkcol(relativePath: String) {
         if (relativePath.isEmpty()) return
-        val request = requestBuilder(relativePath, isDir = false)
+        val request = requestBuilder(relativePath, isDir = true)
             .method("MKCOL", EMPTY_BODY)
             .build()
         client.newCall(request).execute().use { response ->
             when (response.code) {
                 200, 201, 204, 405 -> Unit
-                else -> throw IOException("MKCOL '$relativePath' failed: HTTP ${response.code}")
+                else -> throw WebDavHttpException("MKCOL", relativePath, response.code)
             }
         }
     }
@@ -212,7 +232,7 @@ class WebDavClient(
         val request = requestBuilder(remote.path).get().build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IOException("GET '${remote.path}' failed: HTTP ${response.code}")
+                throw WebDavHttpException("GET", remote.path, response.code)
             }
             val body = response.body?.byteStream() ?: throw IOException("Empty response for '${remote.path}'")
             target.parentFile?.mkdirs()
@@ -239,13 +259,20 @@ class WebDavClient(
         ensureParentDirs(relativePath)
         val body = source.asRequestBody(BINARY_MEDIA_TYPE)
         val request = requestBuilder(relativePath).put(body).build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IOException("PUT '$relativePath' failed: HTTP ${response.code}")
+        val headerMtime =
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw WebDavHttpException("PUT", relativePath, response.code)
+                }
+                parseDate(response.header("Last-Modified")).takeIf { it > 0 }
             }
-            return parseDate(response.header("Last-Modified")).takeIf { it > 0 }
-                ?: System.currentTimeMillis()
-        }
+        if (headerMtime != null) return headerMtime
+        // Nutstore often omits Last-Modified on PUT; query the real server mtime so the next
+        // sync's fast path does not consider the uploaded file changed and re-download it.
+        return runCatching { stat(relativePath)?.lastModified?.takeIf { it > 0 } }
+            .onFailure { Timber.w(it, "PROPFIND after PUT failed for %s", relativePath) }
+            .getOrNull()
+            ?: System.currentTimeMillis()
     }
 
     fun mkdir(relativePath: String) {
@@ -264,7 +291,7 @@ class WebDavClient(
         client.newCall(request).execute().use { response ->
             when (response.code) {
                 200, 204, 404 -> Unit
-                else -> throw IOException("DELETE '$relativePath' failed: HTTP ${response.code}")
+                else -> throw WebDavHttpException("DELETE", relativePath, response.code)
             }
         }
         if (isDir) {
@@ -277,7 +304,7 @@ class WebDavClient(
         val request = requestBuilder(relativePath).get().build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IOException("GET '$relativePath' failed: HTTP ${response.code}")
+                throw WebDavHttpException("GET", relativePath, response.code)
             }
             val stream = response.body?.byteStream() ?: return@use null
             val digest = MessageDigest.getInstance("SHA-256")

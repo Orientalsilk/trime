@@ -9,10 +9,12 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.osfans.trime.core.data.UserDataManager
+import com.osfans.trime.core.data.WebDavSyncManager
 import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.data.prefs.AppPrefs
 import timber.log.Timber
@@ -85,6 +87,11 @@ class BackgroundSyncWork(
                     .Builder()
                     .setRequiresBatteryNotLow(true)
                     .setRequiresStorageNotLow(true)
+                    .apply {
+                        if (WebDavSyncManager.isEnabled()) {
+                            setRequiredNetworkType(NetworkType.CONNECTED)
+                        }
+                    }
                     .build()
 
             val workRequest =

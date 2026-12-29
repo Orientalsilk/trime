@@ -8,6 +8,7 @@ package com.osfans.trime.ui.main.settings
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.text.InputType
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
@@ -19,6 +20,7 @@ import com.osfans.trime.R
 import com.osfans.trime.core.data.DataManager
 import com.osfans.trime.core.data.DataStorageMode
 import com.osfans.trime.core.data.UserDataManager
+import com.osfans.trime.core.data.WebDavSyncManager
 import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.prefs.PreferenceDelegate
@@ -108,7 +110,9 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
     private fun updateStorageModeUi() {
         dataStorageModePreference.value = dataStorageMode.name
         val webdavEnabled = prefs.webdavEnabled.getValue()
-        dataPathPreference.isEnabled = dataStorageMode == DataStorageMode.EXTERNAL_SYNC && !webdavEnabled
+        // Keep the SAF path selectable until WebDAV is actually configured, so toggling the
+        // switch on does not lock the user into an incomplete remote setup.
+        dataPathPreference.isEnabled = dataStorageMode == DataStorageMode.EXTERNAL_SYNC && !WebDavSyncManager.isConfigured()
         if (::webdavEnablePreference.isInitialized) {
             webdavEnablePreference.isChecked = webdavEnabled
         }
@@ -272,10 +276,22 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
                         setOnPreferenceChangeListener { _, newValue ->
                             val enabled = newValue as Boolean
                             prefs.webdavEnabled.setValue(enabled)
-                            if (enabled && prefs.dataStorageMode.getValue() == DataStorageMode.APP_STORAGE) {
-                                prefs.dataStorageMode.setValue(DataStorageMode.EXTERNAL_SYNC)
+                            if (!enabled &&
+                                prefs.dataStorageMode.getValue() == DataStorageMode.EXTERNAL_SYNC &&
+                                !UserDataManager.hasExternalAccess()
+                            ) {
+                                // Older builds switched this mode on automatically; when WebDAV is
+                                // turned off without any SAF grant, fall back to app storage so the
+                                // settings page does not report a revoked folder permission.
+                                prefs.dataStorageMode.setValue(DataStorageMode.APP_STORAGE)
                             }
+                            // Do not rewrite dataStorageMode when enabling: WebDAV is an
+                            // independent sync backend, and leaving the mode alone keeps the
+                            // existing SAF choice intact when WebDAV is switched off again.
                             updateWebDavUi()
+                            if (backgroundSyncEnable.getValue()) {
+                                viewModel.restartBackgroundSyncWork.value = true
+                            }
                             true
                         }
                     },
@@ -287,6 +303,12 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
                         setTitle(R.string.webdav_url)
                         text = prefs.webdavUrl.getValue()
                         summaryProvider = EditTextPreference.SimpleSummaryProvider.getInstance()
+                        setOnPreferenceChangeListener { _, newValue ->
+                            val changed = newValue.toString().trim().trimEnd('/') !=
+                                prefs.webdavUrl.getValue().trim().trimEnd('/')
+                            if (changed) WebDavSyncManager.invalidateManifest()
+                            true
+                        }
                         webdavFieldPreferences += this
                     },
                 )
@@ -297,6 +319,12 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
                         setTitle(R.string.webdav_account)
                         text = prefs.webdavAccount.getValue()
                         summaryProvider = EditTextPreference.SimpleSummaryProvider.getInstance()
+                        setOnPreferenceChangeListener { _, newValue ->
+                            if (newValue.toString().trim() != prefs.webdavAccount.getValue().trim()) {
+                                WebDavSyncManager.invalidateManifest()
+                            }
+                            true
+                        }
                         webdavFieldPreferences += this
                     },
                 )
@@ -309,6 +337,9 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
                         summaryProvider = Preference.SummaryProvider<EditTextPreference> { pref ->
                             if (pref.text.isNullOrEmpty()) getString(R.string.webdav_password_unset) else "••••••••"
                         }
+                        setOnBindEditTextListener {
+                            it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        }
                         webdavFieldPreferences += this
                     },
                 )
@@ -319,6 +350,12 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
                         setTitle(R.string.webdav_root)
                         text = prefs.webdavRoot.getValue()
                         summaryProvider = EditTextPreference.SimpleSummaryProvider.getInstance()
+                        setOnPreferenceChangeListener { _, newValue ->
+                            val changed = newValue.toString().trim().trim('/').ifEmpty { "RimeSync" } !=
+                                prefs.webdavRoot.getValue().trim().trim('/').ifEmpty { "RimeSync" }
+                            if (changed) WebDavSyncManager.invalidateManifest()
+                            true
+                        }
                         webdavFieldPreferences += this
                     },
                 )
@@ -331,16 +368,22 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
                             runCatching {
                                 viewModel.rime.runOnReady { syncUserData() }
                             }.onSuccess { success ->
-                                ctx.toast(
-                                    when {
-                                        !success -> R.string.sync_user_data_failure
-
-                                        UserDataManager.useExternalSync() ->
-                                            R.string.sync_user_data_success_external
-
-                                        else -> R.string.sync_user_data_success
-                                    },
-                                )
+                                if (!success) {
+                                    if (WebDavSyncManager.isEnabled()) {
+                                        val detail = WebDavSyncManager.lastError
+                                            ?: ctx.getString(R.string.sync_user_data_failure)
+                                        ctx.toast(detail, android.widget.Toast.LENGTH_LONG)
+                                    } else {
+                                        ctx.toast(R.string.sync_user_data_failure)
+                                    }
+                                } else {
+                                    val okMessage = if (UserDataManager.useWebDavSync() || UserDataManager.useExternalSync()) {
+                                        R.string.sync_user_data_success_external
+                                    } else {
+                                        R.string.sync_user_data_success
+                                    }
+                                    ctx.toast(okMessage)
+                                }
                             }.onFailure {
                                 ctx.toast(R.string.sync_user_data_failure)
                             }
@@ -447,7 +490,7 @@ class ProfileSettingsFragment : PaddingPreferenceFragment() {
         super.onResume()
         updateStorageModeUi()
         val ctx = requireContext()
-        if (UserDataManager.useExternalSync() && !UserDataManager.hasExternalAccess()) {
+        if (UserDataManager.useExternalSync() && !UserDataManager.hasExternalAccess() && !WebDavSyncManager.isEnabled()) {
             ctx.toast(R.string.data_path_permission_revoked)
         }
     }

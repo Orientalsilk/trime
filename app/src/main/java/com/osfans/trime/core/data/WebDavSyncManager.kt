@@ -31,6 +31,7 @@ object WebDavSyncFilter {
     private val EXCLUDED_TOP_FILES = setOf(
         "installation.yaml",
         "user.yaml",
+        "default.custom.yaml",
         "weasel.yaml",
         "weasel.custom.yaml",
         "trime.yaml",
@@ -60,6 +61,7 @@ object WebDavSyncFilter {
  */
 object WebDavSyncManager {
     private const val SYNC_MANIFEST_NAME = ".webdav-sync-manifest.json"
+    private const val SYNC_TARGET_NAME = ".webdav-sync-target.txt"
     private const val MTIME_TOLERANCE = 2000L
     private const val HASH_BUFFER_SIZE = 32 * 1024
 
@@ -71,6 +73,10 @@ object WebDavSyncManager {
     private val profile get() = AppPrefs.defaultInstance().profile
     private val isDirectBootMode get() = TrimeApplication.getInstance().isDirectBootMode
 
+    /** Last user-presentable sync error, cleared when a sync starts and succeeds. */
+    @Volatile var lastError: String? = null
+        private set
+
     fun isEnabled(): Boolean = profile.webdavEnabled.getValue()
 
     fun isConfigured(): Boolean {
@@ -81,25 +87,62 @@ object WebDavSyncManager {
             p.webdavPassword.getValue().isNotBlank()
     }
 
+    /** Drops recorded mirror state so changing the remote target cannot turn old entries into deletions. */
+    fun invalidateManifest() {
+        runCatching { File(dataDir, SYNC_MANIFEST_NAME).delete() }
+        runCatching { File(dataDir, SYNC_TARGET_NAME).delete() }
+    }
+
+    private fun targetIdentity(url: String, root: String, account: String): String = listOf(url.trim().trimEnd('/'), root.trim().trim('/').ifEmpty { "RimeSync" }, account.trim())
+        .joinToString("\n")
+
+    private fun describeHttpError(e: WebDavHttpException): String = when (e.statusCode) {
+        401 -> "坚果云认证失败（HTTP 401）：请确认密码填的是「第三方应用密码」，不是登录密码"
+        403 -> "坚果云拒绝访问（HTTP 403）：请检查账号权限或第三方应用密码"
+        404 -> "远程目录不存在（HTTP 404）：请检查 WebDAV 地址和远程根目录"
+        429, 503 -> "坚果云请求受限或服务暂不可用（HTTP ${e.statusCode}），请稍后重试"
+        in 500..599 -> "坚果云服务器错误（HTTP ${e.statusCode}），请稍后重试"
+        else -> "WebDAV 请求失败（HTTP ${e.statusCode}）：${e.method} ${e.path}"
+    }
+
     suspend fun sync(): Boolean = lock.withLock {
-        if (!isEnabled()) return@withLock true
+        if (!isEnabled()) {
+            lastError = null
+            return@withLock true
+        }
         if (isDirectBootMode) return@withLock true
         val p = profile
         val url = p.webdavUrl.getValue().trim()
         val account = p.webdavAccount.getValue().trim()
         val password = p.webdavPassword.getValue()
-        val root = p.webdavRoot.getValue().trim().ifEmpty { "RimeSync" }
+        val root = p.webdavRoot.getValue().trim().trim('/').ifEmpty { "RimeSync" }
         if (url.isEmpty() || account.isEmpty() || password.isEmpty()) {
+            lastError = "WebDAV 未配置完整：请填写地址、账号和坚果云第三方应用密码"
             Timber.w("WebDAV sync is enabled but not fully configured")
             return@withLock false
         }
+        lastError = null
         try {
-            withContext(Dispatchers.IO) {
-                doSync(WebDavClient(url, root, account, password))
+            val completed =
+                withContext(Dispatchers.IO) {
+                    doSync(WebDavClient(url, root, account, password), targetIdentity(url, root, account))
+                }
+            if (!completed) {
+                if (lastError == null) lastError = "部分文件同步失败，详情见日志"
+                return@withLock false
             }
             Timber.d("WebDAV sync done")
             true
+        } catch (e: WebDavHttpException) {
+            lastError = describeHttpError(e)
+            Timber.w(e, "WebDAV sync failed")
+            false
+        } catch (e: IOException) {
+            lastError = "网络或连接失败：${e.message ?: "无法连接 WebDAV 服务器"}"
+            Timber.w(e, "WebDAV sync failed")
+            false
         } catch (e: Exception) {
+            lastError = "同步失败：${e.message ?: e.javaClass.simpleName}"
             Timber.w(e, "WebDAV sync failed")
             false
         }
@@ -135,11 +178,26 @@ object WebDavSyncManager {
         file.inputStream().buffered(HASH_BUFFER_SIZE).use { hashStream(it) }
     }.getOrNull()
 
-    private fun doSync(client: WebDavClient) {
+    private fun doSync(client: WebDavClient, targetKey: String): Boolean {
         val manifestFile = File(dataDir, SYNC_MANIFEST_NAME)
-        val oldManifest = manifestFile
-            .runCatching { json.decodeFromString<SyncManifest>(bufferedReader().use { it.readText() }) }
-            .getOrElse { SyncManifest("", emptyMap()) }
+        val targetFile = File(dataDir, SYNC_TARGET_NAME)
+        val previousTarget = if (targetFile.exists()) {
+            runCatching { targetFile.readText().trim() }.getOrNull()
+        } else {
+            null
+        }
+        // A missing target marker is the upgrade case from the first WebDAV build, where the
+        // manifest already belongs to the current target. A different marker means the user
+        // switched URL/account/root; start with an empty manifest so local files are uploaded
+        // to the new target instead of being treated as remotely deleted.
+        val sameTarget = previousTarget == null || previousTarget == targetKey
+        val oldManifest = if (sameTarget) {
+            manifestFile
+                .runCatching { json.decodeFromString<SyncManifest>(bufferedReader().use { it.readText() }) }
+                .getOrElse { SyncManifest("", emptyMap()) }
+        } else {
+            SyncManifest("", emptyMap())
+        }
 
         client.ensureRoot()
         val remoteMap = client.listRecursive().filterKeys { !WebDavSyncFilter.isExcluded(it) }
@@ -163,12 +221,14 @@ object WebDavSyncManager {
                 createManifest(preview).sha256 == oldManifest.sha256
             ) {
                 Timber.d("WebDAV: no changes detected, skipping sync")
-                return
+                if (previousTarget != targetKey) runCatching { targetFile.writeText(targetKey) }
+                return true
             }
         }
 
         val newMap = mutableMapOf<String, SyncManifest.Entry>()
         val removed = mutableSetOf<String>()
+        var hadErrors = false
 
         for (path in allPaths) {
             if (removed.any { path == it || path.startsWith("$it/") }) continue
@@ -179,6 +239,7 @@ object WebDavSyncManager {
             } catch (e: SecurityException) {
                 throw e
             } catch (e: Exception) {
+                hadErrors = true
                 Timber.w(e, "WebDAV sync failed for %s", path)
                 oldManifest.files[path]?.let { newMap[path] = it }
             }
@@ -187,6 +248,8 @@ object WebDavSyncManager {
         manifestFile.bufferedWriter().use {
             it.write(json.encodeToString(createManifest(newMap)))
         }
+        targetFile.writeText(targetKey)
+        return !hadErrors
     }
 
     private fun syncEntry(
