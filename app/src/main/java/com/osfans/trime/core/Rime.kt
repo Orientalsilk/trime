@@ -161,7 +161,7 @@ class Rime :
     }
 
     override suspend fun syncUserData(): Boolean = lock.withLock {
-        UserDataManager.sync()
+        if (!UserDataManager.sync()) return@withLock false
         // RimeSyncUserData schedules maintenance asynchronously and returns once the
         // worker is started. Wait for DeployMessage so callers (e.g. export) only
         // proceed after sync/<installation_id>/ has been written.
@@ -195,7 +195,7 @@ class Rime :
         }
         // Mirror the local user data dir back to the external tree, so the
         // userdb dumps written by the maintenance above are pushed out.
-        return syncOk && UserDataManager.sync()
+        return syncOk && UserDataManager.sync(afterMerge = true)
     }
 
     override suspend fun processKey(

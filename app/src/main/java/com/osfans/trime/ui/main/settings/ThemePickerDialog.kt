@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.lifecycle.LifecycleCoroutineScope
 import com.osfans.trime.R
 import com.osfans.trime.core.data.UserDataManager
+import com.osfans.trime.core.data.WebDavSyncManager
 import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.util.toast
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +43,8 @@ object ThemePickerDialog {
                         scope.launch {
                             afterConfirm?.invoke()
                             val newItem = allThemes[which]
-                            UserDataManager.sync()
+                            // Theme files are device-specific and excluded from WebDAV sync.
+                            if (!WebDavSyncManager.isEnabled()) UserDataManager.sync()
                             val resolvedThemeId = ThemeManager.selectTheme(newItem.configId)
                             dialog.dismiss()
                             if (resolvedThemeId != newItem.configId) {

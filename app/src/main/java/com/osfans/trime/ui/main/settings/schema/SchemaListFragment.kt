@@ -8,7 +8,6 @@ package com.osfans.trime.ui.main.settings.schema
 import android.view.View
 import androidx.lifecycle.viewModelScope
 import com.osfans.trime.core.SchemaItem
-import com.osfans.trime.core.data.UserDataManager
 import com.osfans.trime.ui.common.OnItemChangedListener
 import com.osfans.trime.ui.main.settings.ProgressFragment
 import com.osfans.trime.util.NaiveDustman
@@ -97,7 +96,6 @@ class SchemaListFragment :
             viewModel.rime.runOnReady {
                 setEnabledSchemata(schemaIds)
                 deploy()
-                UserDataManager.sync()
             }
         }
     }

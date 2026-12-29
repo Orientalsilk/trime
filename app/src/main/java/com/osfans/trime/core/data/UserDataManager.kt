@@ -161,13 +161,13 @@ object UserDataManager {
         }
     }
 
-    suspend fun sync(): Boolean = lock.withLock {
+    suspend fun sync(afterMerge: Boolean = false): Boolean = lock.withLock {
         // The external tree lives on credential-encrypted storage and is unreachable
         // before the first unlock; direct boot works from a device-protected copy instead.
         if (isDirectBootMode) return@withLock true
         // Route to WebDAV whenever the switch is on, even if incomplete, so sync() can return
         // a concrete configuration error instead of silently falling through to another mode.
-        if (WebDavSyncManager.isEnabled()) return@withLock WebDavSyncManager.sync()
+        if (WebDavSyncManager.isEnabled()) return@withLock WebDavSyncManager.sync(afterMerge)
         if (!useExternalSync()) return@withLock true
         if (!hasExternalAccess()) {
             DeployNotification.promptDataPathPermissionRevoked()

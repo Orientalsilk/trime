@@ -14,6 +14,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.w3c.dom.Element
 import timber.log.Timber
 import java.io.File
@@ -65,14 +66,43 @@ class WebDavClient(
 
     private val auth: String = Credentials.basic(account, password, Charsets.UTF_8)
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(120, TimeUnit.SECONDS)
-        .build()
-
     private val createdDirs = mutableSetOf<String>()
     private val createdRootDirs = mutableSetOf<String>()
+
+    private fun executeWithRetry(request: Request): Response {
+        var attempt = 0
+        while (true) {
+            val response = sharedClient.newCall(request).execute()
+            val statusCode = response.code
+            if (statusCode !in RETRYABLE_STATUS_CODES || attempt >= MAX_RETRIES) {
+                return response
+            }
+            val waitMs = retryDelayMillis(response.header("Retry-After"), attempt)
+            response.close()
+            Timber.w(
+                "WebDAV %s %s returned HTTP %d, retrying in %d ms (attempt %d/%d)",
+                request.method,
+                request.url.encodedPath,
+                statusCode,
+                waitMs,
+                attempt + 1,
+                MAX_RETRIES,
+            )
+            if (waitMs > 0) Thread.sleep(waitMs)
+            attempt++
+        }
+    }
+
+    private fun retryDelayMillis(retryAfter: String?, attempt: Int): Long {
+        val header = retryAfter?.trim().orEmpty()
+        if (header.isNotEmpty()) {
+            val seconds = header.toLongOrNull()
+            if (seconds != null) return (seconds * 1000L).coerceIn(0L, MAX_RETRY_AFTER_MS)
+            val date = parseDate(header)
+            if (date > 0L) return (date - System.currentTimeMillis()).coerceIn(0L, MAX_RETRY_AFTER_MS)
+        }
+        return BASE_RETRY_DELAY_MS shl attempt
+    }
 
     private fun urlOf(relativePath: String, isDir: Boolean = false, fromBase: Boolean = false): HttpUrl {
         val builder = base.newBuilder()
@@ -158,7 +188,7 @@ class WebDavClient(
             .header("Depth", depth)
             .method("PROPFIND", body)
             .build()
-        client.newCall(request).execute().use { response ->
+        executeWithRetry(request).use { response ->
             if (!response.isSuccessful) {
                 throw WebDavHttpException("PROPFIND", relativePath, response.code)
             }
@@ -183,7 +213,7 @@ class WebDavClient(
         val request = requestBuilder(relativePath, isDir = true, fromBase = fromBase)
             .method("MKCOL", EMPTY_BODY)
             .build()
-        client.newCall(request).execute().use { response ->
+        executeWithRetry(request).use { response ->
             when (response.code) {
                 200, 201, 204, 405 -> Unit
 
@@ -222,8 +252,25 @@ class WebDavClient(
         }
     }
 
-    /** Recursively lists every file and directory under the configured root folder. */
-    fun listRecursive(): Map<String, WebDavRemoteFile> {
+    /** Marks directories already known to exist remotely so later uploads skip redundant MKCOLs. */
+    fun trustExistingDirs(paths: Collection<String>) {
+        for (path in paths) {
+            val normalized = path.trim('/')
+            if (normalized.isEmpty()) continue
+            var current = ""
+            for (segment in normalized.split('/').filter { it.isNotEmpty() }) {
+                current = if (current.isEmpty()) segment else "$current/$segment"
+                createdDirs += current
+            }
+        }
+    }
+
+    /**
+     * Recursively lists every file and directory under the configured root folder.
+     * Excluded entries are pruned before they are queued, so large remote directories such as
+     * `build/` or `*.userdb/` are never traversed.
+     */
+    fun listRecursive(exclude: (String) -> Boolean = { false }): Map<String, WebDavRemoteFile> {
         val result = LinkedHashMap<String, WebDavRemoteFile>()
         val queue = ArrayDeque<String>()
         val visited = mutableSetOf<String>()
@@ -234,6 +281,7 @@ class WebDavClient(
             for (entry in propfind(dir, isDir = true)) {
                 if (entry.path.isEmpty() || entry.path == dir) continue
                 if (result.containsKey(entry.path)) continue
+                if (exclude(entry.path)) continue
                 result[entry.path] = entry
                 if (entry.isDir) queue.add(entry.path)
             }
@@ -243,7 +291,7 @@ class WebDavClient(
 
     fun download(remote: WebDavRemoteFile, target: File) {
         val request = requestBuilder(remote.path).get().build()
-        client.newCall(request).execute().use { response ->
+        executeWithRetry(request).use { response ->
             if (!response.isSuccessful) {
                 throw WebDavHttpException("GET", remote.path, response.code)
             }
@@ -273,7 +321,7 @@ class WebDavClient(
         val body = source.asRequestBody(BINARY_MEDIA_TYPE)
         val request = requestBuilder(relativePath).put(body).build()
         val headerMtime =
-            client.newCall(request).execute().use { response ->
+            executeWithRetry(request).use { response ->
                 if (!response.isSuccessful) {
                     throw WebDavHttpException("PUT", relativePath, response.code)
                 }
@@ -301,7 +349,7 @@ class WebDavClient(
 
     fun delete(relativePath: String, isDir: Boolean) {
         val request = requestBuilder(relativePath, isDir).delete().build()
-        client.newCall(request).execute().use { response ->
+        executeWithRetry(request).use { response ->
             when (response.code) {
                 200, 204, 404 -> Unit
                 else -> throw WebDavHttpException("DELETE", relativePath, response.code)
@@ -315,7 +363,7 @@ class WebDavClient(
     /** Computes the SHA-256 digest (base64) of a remote file without writing it to disk. */
     fun hash(relativePath: String): String? = runCatching {
         val request = requestBuilder(relativePath).get().build()
-        client.newCall(request).execute().use { response ->
+        executeWithRetry(request).use { response ->
             if (!response.isSuccessful) {
                 throw WebDavHttpException("GET", relativePath, response.code)
             }
@@ -335,9 +383,22 @@ class WebDavClient(
 
     companion object {
         private const val HASH_BUFFER_SIZE = 32 * 1024
+        private const val MAX_RETRIES = 2
+        private const val BASE_RETRY_DELAY_MS = 1000L
+        private const val MAX_RETRY_AFTER_MS = 10_000L
+        private val RETRYABLE_STATUS_CODES = setOf(429, 503)
         private val XML_MEDIA_TYPE = "application/xml; charset=utf-8".toMediaType()
         private val BINARY_MEDIA_TYPE = "application/octet-stream".toMediaType()
         private val EMPTY_BODY = ByteArray(0).toRequestBody(null)
+
+        /** Shared connection pool and dispatcher across every sync client instance. */
+        private val sharedClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .writeTimeout(120, TimeUnit.SECONDS)
+                .build()
+        }
         private const val PROPFIND_BODY = """<?xml version="1.0" encoding="utf-8"?>
             <d:propfind xmlns:d="DAV:">
               <d:prop>

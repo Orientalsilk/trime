@@ -5,6 +5,7 @@
 
 package com.osfans.trime.core.data
 
+import android.os.SystemClock
 import android.util.Base64
 import com.osfans.trime.TrimeApplication
 import com.osfans.trime.data.prefs.AppPrefs
@@ -67,9 +68,14 @@ object WebDavSyncManager {
     private const val SYNC_TARGET_NAME = ".webdav-sync-target.txt"
     private const val MTIME_TOLERANCE = 2000L
     private const val HASH_BUFFER_SIZE = 32 * 1024
+    private const val ROOT_CACHE_TTL_MS = 2 * 60 * 1000L
 
     private val lock = Mutex()
     private val json by lazy { Json }
+
+    @Volatile private var rootCacheKey: String? = null
+
+    @Volatile private var rootCacheTime: Long = 0L
 
     private val dataDir: File = appContext.createDeviceProtectedStorageContext().dataDir
 
@@ -94,6 +100,8 @@ object WebDavSyncManager {
     fun invalidateManifest() {
         runCatching { File(dataDir, SYNC_MANIFEST_NAME).delete() }
         runCatching { File(dataDir, SYNC_TARGET_NAME).delete() }
+        rootCacheKey = null
+        rootCacheTime = 0L
     }
 
     private fun normalizeRoot(url: String, rawRoot: String): String {
@@ -132,7 +140,7 @@ object WebDavSyncManager {
         else -> "WebDAV 请求失败（HTTP ${e.statusCode}）：${e.method} ${e.path}"
     }
 
-    suspend fun sync(): Boolean = lock.withLock {
+    suspend fun sync(afterMerge: Boolean = false): Boolean = lock.withLock {
         if (!isEnabled()) {
             lastError = null
             return@withLock true
@@ -153,13 +161,21 @@ object WebDavSyncManager {
         try {
             val completed =
                 withContext(Dispatchers.IO) {
-                    doSync(WebDavClient(url, root, account, password), targetIdentity(url, root, account))
+                    val client = WebDavClient(url, root, account, password)
+                    val targetKey = targetIdentity(url, root, account)
+                    if (afterMerge) {
+                        // Rime's native sync usually only adds/updates files under sync/<id>/.
+                        // Push those local changes directly instead of scanning the whole remote tree.
+                        val pushed = pushLocalChanges(client, targetKey)
+                        if (pushed != null) return@withContext pushed
+                    }
+                    doSync(client, targetKey)
                 }
             if (!completed) {
                 if (lastError == null) lastError = "部分文件同步失败，详情见日志"
                 return@withLock false
             }
-            Timber.d("WebDAV sync done")
+            Timber.d("WebDAV sync done (afterMerge=%s)", afterMerge)
             true
         } catch (e: WebDavHttpException) {
             lastError = describeHttpError(e)
@@ -206,6 +222,93 @@ object WebDavSyncManager {
         file.inputStream().buffered(HASH_BUFFER_SIZE).use { hashStream(it) }
     }.getOrNull()
 
+    private fun ensureRoot(client: WebDavClient, targetKey: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (rootCacheKey == targetKey && now - rootCacheTime < ROOT_CACHE_TTL_MS) return
+        client.ensureRoot()
+        rootCacheKey = targetKey
+        rootCacheTime = now
+    }
+
+    /**
+     * Uploads files created or modified locally after Rime's native sync (typically new
+     * `sync/<installation_id>/<schema>.userdb.txt` snapshots) without listing the remote tree again.
+     * Returns null when the local state cannot be reconciled incrementally, so the caller falls
+     * back to a full [doSync].
+     */
+    private fun pushLocalChanges(client: WebDavClient, targetKey: String): Boolean? {
+        val manifestFile = File(dataDir, SYNC_MANIFEST_NAME)
+        val targetFile = File(dataDir, SYNC_TARGET_NAME)
+        if (!manifestFile.exists() || !targetFile.exists()) return null
+        val previousTarget = runCatching { targetFile.readText().trim() }.getOrNull() ?: return null
+        if (previousTarget != targetKey) return null
+        val oldManifest = manifestFile
+            .runCatching { json.decodeFromString<SyncManifest>(bufferedReader().use { it.readText() }) }
+            .getOrNull() ?: return null
+
+        val localMap = walkLocal(UserDataManager.userDataDir)
+        val newMap = oldManifest.files.toMutableMap()
+        var modified = false
+        var hadErrors = false
+
+        ensureRoot(client, targetKey)
+        client.trustExistingDirs(newMap.filterValues { it.isDir }.keys)
+
+        for ((path, local) in localMap) {
+            val existing = newMap[path]
+            if (local.isDirectory) {
+                if (existing?.isDir == true) continue
+                if (existing != null) return null
+                try {
+                    client.mkdir(path)
+                    newMap[path] = SyncManifest.Entry(0L, 0L, 0L, true, null)
+                    modified = true
+                } catch (e: IOException) {
+                    throw e
+                } catch (e: SecurityException) {
+                    throw e
+                } catch (e: Exception) {
+                    hadErrors = true
+                    Timber.w(e, "WebDAV sync failed for %s", path)
+                }
+                continue
+            }
+            if (existing?.isDir == true) return null
+            val localMtime = local.lastModified()
+            val localSize = local.length()
+            val unchanged = existing != null &&
+                existing.length == localSize &&
+                abs(localMtime - existing.localMtime) <= MTIME_TOLERANCE
+            if (unchanged) continue
+            try {
+                val uploadedMtime = client.upload(path, local)
+                newMap[path] = SyncManifest.Entry(
+                    localMtime,
+                    uploadedMtime,
+                    localSize,
+                    false,
+                    localHash(local),
+                )
+                modified = true
+            } catch (e: IOException) {
+                throw e
+            } catch (e: SecurityException) {
+                throw e
+            } catch (e: Exception) {
+                hadErrors = true
+                Timber.w(e, "WebDAV sync failed for %s", path)
+            }
+        }
+
+        if (modified) {
+            manifestFile.bufferedWriter().use {
+                it.write(json.encodeToString(createManifest(newMap)))
+            }
+            targetFile.writeText(targetKey)
+        }
+        return !hadErrors
+    }
+
     private fun doSync(client: WebDavClient, targetKey: String): Boolean {
         val manifestFile = File(dataDir, SYNC_MANIFEST_NAME)
         val targetFile = File(dataDir, SYNC_TARGET_NAME)
@@ -227,8 +330,9 @@ object WebDavSyncManager {
             SyncManifest("", emptyMap())
         }
 
-        client.ensureRoot()
-        val remoteMap = client.listRecursive().filterKeys { !WebDavSyncFilter.isExcluded(it) }
+        ensureRoot(client, targetKey)
+        val remoteMap = client.listRecursive(WebDavSyncFilter::isExcluded)
+        client.trustExistingDirs(remoteMap.values.filter { it.isDir }.map { it.path })
         val localMap = walkLocal(UserDataManager.userDataDir)
 
         val allPaths = (localMap.keys + remoteMap.keys + oldManifest.files.keys)
