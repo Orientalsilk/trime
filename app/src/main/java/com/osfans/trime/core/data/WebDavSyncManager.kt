@@ -138,6 +138,7 @@ object WebDavSyncManager {
             return@withLock true
         }
         if (isDirectBootMode) return@withLock true
+        migrateLegacyDefaults()
         val p = profile
         val url = p.webdavUrl.getValue().trim()
         val account = p.webdavAccount.getValue().trim()
